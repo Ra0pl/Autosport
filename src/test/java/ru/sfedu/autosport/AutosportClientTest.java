@@ -40,4 +40,26 @@ class AutosportClientTest {
         client.logBasicSystemInfo();
         assertTrue(true);
     }
+
+    @Test
+    void clientExposesEnvironmentCollectionsForAllFormats() {
+        List<String> planets = List.of("Земля", "Сатурн", "Марс", "Венера");
+        for (String path : List.of(
+                "src/test/resources/config/environment.properties",
+                "src/test/resources/config/environment.yml",
+                "src/test/resources/config/environment.xml")) {
+            AutosportClient client = new AutosportClient(path);
+            assertEquals(planets, client.getConfigList("planets"));
+            assertEquals(12, client.getConfigIntMap("months.").size());
+            assertEquals("Январь", client.getConfigIntMap("months.").get(1));
+            assertEquals("Autosport", client.getRequiredConfigValue("app.name"));
+        }
+    }
+
+    @Test
+    void defaultClientReadsRootEnvironmentProperties() {
+        AutosportClient client = new AutosportClient();
+        assertEquals("RUB", client.getConfigValue("app.currency", "USD"));
+        assertEquals("Autosport", client.getConfigValue("app.name", ""));
+    }
 }

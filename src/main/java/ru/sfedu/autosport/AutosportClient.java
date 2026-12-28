@@ -10,6 +10,7 @@ import java.util.function.Predicate;
 import java.util.function.ToDoubleFunction;
 import org.apache.logging.log4j.LogManager;
 import org.apache.logging.log4j.Logger;
+import ru.sfedu.autosport.config.ConfigManager;
 import ru.sfedu.autosport.utils.CollectionUtils;
 
 /**
@@ -20,12 +21,85 @@ public class AutosportClient {
 
     private static final Logger log = LogManager.getLogger(AutosportClient.class);
 
+    private final ConfigManager configManager;
+
     /**
-     * Creates the client and logs application startup information.
+     * Creates the client, loads environment configuration and logs startup information.
      */
     public AutosportClient() {
+        this(ConfigManager.loadDefault());
+    }
+
+    /**
+     * Creates the client with an explicit configuration path.
+     *
+     * @param configPath path to a properties, YAML or XML configuration file
+     */
+    public AutosportClient(String configPath) {
+        this(ConfigManager.load(configPath));
+    }
+
+    private AutosportClient(ConfigManager configManager) {
         log.debug("AutosportClient[0]: starting application.........");
+        this.configManager = configManager;
+        log.info("Configuration loaded from '{}' ({} parameters)",
+                configManager.getSourcePath(), configManager.asMap().size());
         logBasicSystemInfo();
+    }
+
+    /**
+     * Returns the loaded environment configuration manager.
+     *
+     * @return configuration manager
+     */
+    public ConfigManager getConfigManager() {
+        return configManager;
+    }
+
+    /**
+     * Reads a configuration value with a fallback.
+     *
+     * @param key          parameter name
+     * @param defaultValue fallback value
+     * @return configured or fallback value
+     */
+    public String getConfigValue(String key, String defaultValue) {
+        log.debug("getConfigValue[0]: key={}", key);
+        return configManager.getString(key, defaultValue);
+    }
+
+    /**
+     * Reads a required configuration value.
+     *
+     * @param key parameter name
+     * @return configured value
+     * @throws ru.sfedu.autosport.exception.ConfigurationException if the key is missing
+     */
+    public String getRequiredConfigValue(String key) {
+        log.debug("getRequiredConfigValue[0]: key={}", key);
+        return configManager.getRequiredString(key);
+    }
+
+    /**
+     * Reads a comma-separated configuration parameter as a list.
+     *
+     * @param key parameter name
+     * @return configured list
+     */
+    public List<String> getConfigList(String key) {
+        log.debug("getConfigList[0]: key={}", key);
+        return configManager.getList(key);
+    }
+
+    /**
+     * Reads integer-keyed configuration parameters under the given prefix.
+     *
+     * @param prefix key prefix, for example {@code months.}
+     * @return ordered map of integer key to value
+     */
+    public Map<Integer, String> getConfigIntMap(String prefix) {
+        log.debug("getConfigIntMap[0]: prefix={}", prefix);
+        return configManager.getIntKeyMap(prefix);
     }
 
     /**
