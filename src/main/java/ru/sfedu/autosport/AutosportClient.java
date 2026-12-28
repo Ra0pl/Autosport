@@ -11,19 +11,23 @@ import java.util.function.ToDoubleFunction;
 import org.apache.logging.log4j.LogManager;
 import org.apache.logging.log4j.Logger;
 import ru.sfedu.autosport.config.ConfigManager;
+import ru.sfedu.autosport.history.HistoryRepository;
+import ru.sfedu.autosport.history.MongoHistoryRepository;
 import ru.sfedu.autosport.service.AutosportService;
 import ru.sfedu.autosport.utils.CollectionUtils;
 
 /**
  * Public API entry point of the Autosport library.
- * The client wires together logging, environment configuration and business logic.
+ * The client wires together logging, environment configuration, MongoDB object history
+ * and business logic.
  */
-public class AutosportClient {
+public class AutosportClient implements AutoCloseable {
 
     private static final Logger log = LogManager.getLogger(AutosportClient.class);
 
     private final ConfigManager configManager;
-    private final AutosportService service = new AutosportService();
+    private final MongoHistoryRepository historyRepository;
+    private final AutosportService service;
 
     /**
      * Creates the client, loads environment configuration and logs startup information.
@@ -46,7 +50,40 @@ public class AutosportClient {
         this.configManager = configManager;
         log.info("Configuration loaded from '{}' ({} parameters)",
                 configManager.getSourcePath(), configManager.asMap().size());
+        this.historyRepository = createHistoryRepository(configManager);
+        this.service = new AutosportService(historyRepository);
         logBasicSystemInfo();
+    }
+
+    private MongoHistoryRepository createHistoryRepository(ConfigManager configManager) {
+        try {
+            MongoHistoryRepository repository = new MongoHistoryRepository(configManager);
+            log.info("MongoDB history repository configured: {}", repository);
+            return repository;
+        } catch (RuntimeException ex) {
+            log.warn("MongoDB object history is disabled because its configuration is invalid: {}",
+                    ex.getMessage());
+            return null;
+        }
+    }
+
+    /**
+     * Returns the MongoDB history repository when it is configured.
+     *
+     * @return optional history repository
+     */
+    public Optional<HistoryRepository> getHistoryRepository() {
+        return Optional.ofNullable(historyRepository);
+    }
+
+    /**
+     * Closes the underlying MongoDB client, if it was opened.
+     */
+    @Override
+    public void close() {
+        if (historyRepository != null) {
+            historyRepository.close();
+        }
     }
 
     /**

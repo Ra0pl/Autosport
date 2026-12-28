@@ -10,6 +10,7 @@ class MainTest {
     void helpAndConfigCommandsCompleteWithoutErrors() {
         assertDoesNotThrow(() -> Main.main(new String[]{"help"}));
         assertDoesNotThrow(() -> Main.main(new String[]{"config"}));
+        assertDoesNotThrow(() -> Main.main(new String[]{"history"}));
         assertDoesNotThrow(() -> Main.main(new String[]{"unknown-command"}));
     }
 

@@ -19,6 +19,10 @@ import ru.sfedu.autosport.Constants;
 import ru.sfedu.autosport.exception.AutosportException;
 import ru.sfedu.autosport.exception.EntityNotFoundException;
 import ru.sfedu.autosport.exception.ValidationException;
+import ru.sfedu.autosport.history.HistoryContent;
+import ru.sfedu.autosport.history.HistoryRepository;
+import ru.sfedu.autosport.history.HistoryService;
+import ru.sfedu.autosport.history.HistoryStatus;
 import ru.sfedu.autosport.model.finance.FinanceCategory;
 import ru.sfedu.autosport.model.finance.FinancialTransaction;
 import ru.sfedu.autosport.model.finance.TransactionType;
@@ -54,6 +58,8 @@ public class AutosportService {
     private static final String EMAIL_PATTERN = "^[^\\s@]+@[^\\s@]+\\.[^\\s@]+$";
 
     private final AtomicLong idGenerator = new AtomicLong(0);
+    private final HistoryService historyService;
+    private volatile boolean historyEnabled;
     private final Map<Long, Team> teams = new LinkedHashMap<>();
     private final Map<Long, TeamMember> members = new LinkedHashMap<>();
     private final Map<Long, Car> cars = new LinkedHashMap<>();
@@ -69,8 +75,64 @@ public class AutosportService {
     private final Map<Long, LogisticsTransport> logisticsTransports = new LinkedHashMap<>();
     private final Map<Long, Double> repairCostsByCar = new LinkedHashMap<>();
 
+    /**
+     * Creates a service without history persistence.
+     */
+    public AutosportService() {
+        this((HistoryRepository) null);
+    }
+
+    /**
+     * Creates a service that records object state changes to the supplied history repository.
+     * History persistence errors are logged and do not interrupt business operations.
+     *
+     * @param historyRepository MongoDB-backed history repository, may be {@code null} to disable history
+     */
+    public AutosportService(HistoryRepository historyRepository) {
+        this.historyService = historyRepository == null ? null : new HistoryService(historyRepository);
+        this.historyEnabled = historyService != null;
+    }
+
+    /**
+     * Returns the history service when history recording is configured.
+     *
+     * @return optional history service
+     */
+    public Optional<HistoryService> getHistoryService() {
+        return Optional.ofNullable(historyService);
+    }
+
+    /**
+     * Reports whether history recording is configured and has not been disabled after a storage failure.
+     *
+     * @return {@code true} when history records are being persisted
+     */
+    public boolean isHistoryEnabled() {
+        return historyEnabled;
+    }
+
     private long nextId() {
         return idGenerator.incrementAndGet();
+    }
+
+    private void recordHistory(String methodName, Object entity) {
+        recordHistory(methodName, entity, HistoryStatus.SUCCESS);
+    }
+
+    private void recordHistory(String methodName, Object entity, HistoryStatus status) {
+        if (historyService == null || !historyEnabled) {
+            log.debug("recordHistory[0]: history disabled for method={}", methodName);
+            return;
+        }
+        try {
+            HistoryContent saved = historyService.record(methodName, entity, status);
+            log.debug("recordHistory[1]: saved {} history id={} for {}.{}",
+                    status, saved.getId(), saved.getClassName(), methodName);
+        } catch (RuntimeException ex) {
+            historyEnabled = false;
+            log.error("recordHistory[err]: history recording disabled after failure for {}.{}: {}",
+                    status, methodName, ex.getMessage(), ex);
+        }
     }
 
     // ---------------------------------------------------------------------
@@ -100,8 +162,10 @@ public class AutosportService {
             team.setCurrentBalance(0.0);
             teams.put(team.getId(), team);
             log.info("createTeam[1]: team '{}' registered with id={}", team.getName(), team.getId());
+            recordHistory("createTeam", team);
             return team;
         } catch (RuntimeException ex) {
+            recordHistory("createTeam", team, HistoryStatus.FAULT);
             throw logAndRethrow("createTeam[err]", ex);
         }
     }
@@ -153,8 +217,10 @@ public class AutosportService {
             members.put(member.getId(), member);
             log.info("registerTeamMember[1]: member {} {} registered in team '{}' with id={}",
                     member.getFirstName(), member.getLastName(), team.getName(), member.getId());
+            recordHistory("registerTeamMember", member);
             return member;
         } catch (RuntimeException ex) {
+            recordHistory("registerTeamMember", member, HistoryStatus.FAULT);
             throw logAndRethrow("registerTeamMember[err]", ex);
         }
     }
@@ -189,8 +255,10 @@ public class AutosportService {
             updatedData.setActive(existing.isActive());
             members.put(memberId, updatedData);
             log.info("updateTeamMember[1]: member id={} updated", memberId);
+            recordHistory("updateTeamMember", updatedData);
             return updatedData;
         } catch (RuntimeException ex) {
+            recordHistory("updateTeamMember", updatedData, HistoryStatus.FAULT);
             throw logAndRethrow("updateTeamMember[err]", ex);
         }
     }
@@ -203,14 +271,17 @@ public class AutosportService {
      */
     public boolean removeTeamMember(long memberId) {
         log.debug("removeTeamMember[0]: memberId={}", memberId);
+        TeamMember target = members.get(memberId);
         try {
             TeamMember existing = requireMember(memberId);
             existing.setActive(false);
             members.remove(memberId);
             log.info("removeTeamMember[1]: member {} {} (id={}) excluded from team id={}",
                     existing.getFirstName(), existing.getLastName(), memberId, existing.getTeamId());
+            recordHistory("removeTeamMember", existing);
             return true;
         } catch (RuntimeException ex) {
+            recordHistory("removeTeamMember", target, HistoryStatus.FAULT);
             throw logAndRethrow("removeTeamMember[err]", ex);
         }
     }
@@ -249,6 +320,7 @@ public class AutosportService {
     public Engineer assignEngineerSpecialization(long memberId, String specialization,
                                                  String certificationLevel, boolean tireSpecialist) {
         log.debug("assignEngineerSpecialization[0]: memberId={}, specialization={}", memberId, specialization);
+        TeamMember target = members.get(memberId);
         try {
             TeamMember member = requireMember(memberId);
             if (!(member instanceof Engineer engineer)) {
@@ -261,8 +333,10 @@ public class AutosportService {
             engineer.setTireSpecialist(tireSpecialist);
             log.info("assignEngineerSpecialization[1]: engineer id={} specialization='{}', tireSpecialist={}",
                     memberId, engineer.getSpecialization(), tireSpecialist);
+            recordHistory("assignEngineerSpecialization", engineer);
             return engineer;
         } catch (RuntimeException ex) {
+            recordHistory("assignEngineerSpecialization", target, HistoryStatus.FAULT);
             throw logAndRethrow("assignEngineerSpecialization[err]", ex);
         }
     }
@@ -300,8 +374,10 @@ public class AutosportService {
             cars.put(car.getId(), car);
             log.info("addCar[1]: car '{}' ({}) added to team '{}' with id={}",
                     car.getModel(), car.getChassisNumber(), team.getName(), car.getId());
+            recordHistory("addCar", car);
             return car;
         } catch (RuntimeException ex) {
+            recordHistory("addCar", car, HistoryStatus.FAULT);
             throw logAndRethrow("addCar[err]", ex);
         }
     }
@@ -369,8 +445,10 @@ public class AutosportService {
             carSetups.put(setup.getId(), setup);
             log.info("changeCarConfiguration[1]: car id={} saved setup version '{}' (id={}) by engineer id={}",
                     carId, setup.getVersionTag(), setup.getId(), engineerId);
+            recordHistory("changeCarConfiguration", setup);
             return setup;
         } catch (RuntimeException ex) {
+            recordHistory("changeCarConfiguration", setup, HistoryStatus.FAULT);
             throw logAndRethrow("changeCarConfiguration[err]", ex);
         }
     }
@@ -413,8 +491,10 @@ public class AutosportService {
             }
             car.setStatus(CarStatus.DECOMMISSIONED);
             log.info("decommissionCar[1]: car id={} decommissioned", carId);
+            recordHistory("decommissionCar", car);
             return car;
         } catch (RuntimeException ex) {
+            recordHistory("decommissionCar", cars.get(carId), HistoryStatus.FAULT);
             throw logAndRethrow("decommissionCar[err]", ex);
         }
     }
@@ -444,8 +524,10 @@ public class AutosportService {
             races.put(race.getId(), race);
             log.info("createRace[1]: race '{}' (round {}) created with id={}",
                     race.getName(), race.getRoundNumber(), race.getId());
+            recordHistory("createRace", race);
             return race;
         } catch (RuntimeException ex) {
+            recordHistory("createRace", race, HistoryStatus.FAULT);
             throw logAndRethrow("createRace[err]", ex);
         }
     }
@@ -526,6 +608,10 @@ public class AutosportService {
      */
     public RaceEntry enterRace(long raceId, long driverId, long carId) {
         log.debug("enterRace[0]: raceId={}, driverId={}, carId={}", raceId, driverId, carId);
+        RaceEntry entry = new RaceEntry();
+        entry.setRaceId(raceId);
+        entry.setDriverId(driverId);
+        entry.setCarId(carId);
         try {
             Race race = requireRace(raceId);
             TeamMember member = requireMember(driverId);
@@ -543,21 +629,20 @@ public class AutosportService {
                 throw new ValidationException("Driver and car must belong to the same team");
             }
             boolean driverAlreadyEntered = raceEntries.values().stream()
-                    .anyMatch(entry -> Objects.equals(entry.getRaceId(), raceId)
-                            && Objects.equals(entry.getDriverId(), driverId));
+                    .anyMatch(item -> Objects.equals(item.getRaceId(), raceId)
+                            && Objects.equals(item.getDriverId(), driverId));
             if (driverAlreadyEntered) {
                 throw new ValidationException("Driver id=" + driverId + " is already entered in race id=" + raceId);
             }
             boolean carAlreadyEntered = raceEntries.values().stream()
-                    .anyMatch(entry -> Objects.equals(entry.getRaceId(), raceId)
-                            && Objects.equals(entry.getCarId(), carId));
+                    .anyMatch(item -> Objects.equals(item.getRaceId(), raceId)
+                            && Objects.equals(item.getCarId(), carId));
             if (carAlreadyEntered) {
                 throw new ValidationException("Car id=" + carId + " is already entered in race id=" + raceId);
             }
             long entriesInRace = raceEntries.values().stream()
-                    .filter(entry -> Objects.equals(entry.getRaceId(), raceId))
+                    .filter(item -> Objects.equals(item.getRaceId(), raceId))
                     .count();
-            RaceEntry entry = new RaceEntry();
             entry.setId(nextId());
             entry.setRegistrationDate(LocalDateTime.now());
             entry.setGridPosition((int) entriesInRace + 1);
@@ -565,14 +650,13 @@ public class AutosportService {
             entry.setPitStopsCount(0);
             entry.setPointsEarned(0);
             entry.setFinished(false);
-            entry.setRaceId(raceId);
-            entry.setDriverId(driverId);
-            entry.setCarId(carId);
             raceEntries.put(entry.getId(), entry);
             log.info("enterRace[1]: driver id={} with car id={} entered race id={} (entry id={})",
                     driverId, carId, raceId, entry.getId());
+            recordHistory("enterRace", entry);
             return entry;
         } catch (RuntimeException ex) {
+            recordHistory("enterRace", entry, HistoryStatus.FAULT);
             throw logAndRethrow("enterRace[err]", ex);
         }
     }
@@ -650,9 +734,9 @@ public class AutosportService {
                                       int pitStopsCount, boolean finished, String dnfReason) {
         log.debug("recordRaceResult[0]: raceId={}, entryId={}, position={}, finished={}",
                 raceId, entryId, finishPosition, finished);
+        RaceEntry entry = raceEntries.get(entryId);
         try {
             requireRace(raceId);
-            RaceEntry entry = raceEntries.get(entryId);
             if (entry == null) {
                 throw new EntityNotFoundException("Race entry not found: id=" + entryId);
             }
@@ -707,8 +791,10 @@ public class AutosportService {
             }
             entry.setBestLapTime(bestLapTime);
             entry.setPitStopsCount(pitStopsCount);
+            recordHistory("recordRaceResult", entry);
             return entry;
         } catch (RuntimeException ex) {
+            recordHistory("recordRaceResult", entry, HistoryStatus.FAULT);
             throw logAndRethrow("recordRaceResult[err]", ex);
         }
     }
@@ -729,6 +815,14 @@ public class AutosportService {
     public MaintenanceRecord planMaintenance(long carId, String maintenanceType,
                                              LocalDate scheduledDate, String workDescription) {
         log.debug("planMaintenance[0]: carId={}, type={}", carId, maintenanceType);
+        MaintenanceRecord record = new MaintenanceRecord();
+        record.setCarId(carId);
+        record.setMaintenanceType(maintenanceType == null ? null : maintenanceType.trim());
+        record.setScheduledDate(scheduledDate);
+        record.setWorkDescription(workDescription);
+        record.setWheelAlignmentChecked(false);
+        record.setLaborHours(0.0);
+        record.setStatus(MaintenanceStatus.PLANNED);
         try {
             Car car = requireCar(carId);
             if (car.getStatus() == CarStatus.DECOMMISSIONED) {
@@ -738,20 +832,14 @@ public class AutosportService {
             if (scheduledDate == null) {
                 throw new ValidationException("Scheduled maintenance date must not be null");
             }
-            MaintenanceRecord record = new MaintenanceRecord();
             record.setId(nextId());
-            record.setCarId(carId);
-            record.setMaintenanceType(maintenanceType.trim());
-            record.setScheduledDate(scheduledDate);
-            record.setWorkDescription(workDescription);
-            record.setWheelAlignmentChecked(false);
-            record.setLaborHours(0.0);
-            record.setStatus(MaintenanceStatus.PLANNED);
             maintenanceRecords.put(record.getId(), record);
             log.info("planMaintenance[1]: maintenance id={} planned for car id={} on {}",
                     record.getId(), carId, scheduledDate);
+            recordHistory("planMaintenance", record);
             return record;
         } catch (RuntimeException ex) {
+            recordHistory("planMaintenance", record, HistoryStatus.FAULT);
             throw logAndRethrow("planMaintenance[err]", ex);
         }
     }
@@ -773,8 +861,8 @@ public class AutosportService {
                                                 double laborHours, double repairCost) {
         log.debug("performMaintenance[0]: recordId={}, mechanicId={}, repairCost={}",
                 recordId, mechanicId, repairCost);
+        MaintenanceRecord record = maintenanceRecords.get(recordId);
         try {
-            MaintenanceRecord record = maintenanceRecords.get(recordId);
             if (record == null) {
                 throw new EntityNotFoundException("Maintenance record not found: id=" + recordId);
             }
@@ -834,8 +922,10 @@ public class AutosportService {
             }
             log.info("performMaintenance[1]: maintenance id={} completed by mechanic id={}, car id={} is READY",
                     recordId, mechanicId, car.getId());
+            recordHistory("performMaintenance", record);
             return record;
         } catch (RuntimeException ex) {
+            recordHistory("performMaintenance", record, HistoryStatus.FAULT);
             throw logAndRethrow("performMaintenance[err]", ex);
         }
     }
@@ -919,8 +1009,10 @@ public class AutosportService {
             log.info("addFinancialTransaction[1]: transaction id={} {} {} {} for team id={}; balance={}",
                     transaction.getId(), transaction.getType(), transaction.getAmount(),
                     transaction.getCurrency(), teamId, team.getCurrentBalance());
+            recordHistory("addFinancialTransaction", transaction);
             return transaction;
         } catch (RuntimeException ex) {
+            recordHistory("addFinancialTransaction", transaction, HistoryStatus.FAULT);
             throw logAndRethrow("addFinancialTransaction[err]", ex);
         }
     }
@@ -986,8 +1078,10 @@ public class AutosportService {
             suppliers.put(supplier.getId(), supplier);
             log.info("addSupplier[1]: supplier '{}' registered with id={}",
                     supplier.getCompanyName(), supplier.getId());
+            recordHistory("addSupplier", supplier);
             return supplier;
         } catch (RuntimeException ex) {
+            recordHistory("addSupplier", supplier, HistoryStatus.FAULT);
             throw logAndRethrow("addSupplier[err]", ex);
         }
     }
@@ -1046,8 +1140,10 @@ public class AutosportService {
             supplyOrders.put(order.getId(), order);
             log.info("createSupplyOrder[1]: order '{}' created with id={}, total={}",
                     order.getOrderNumber(), order.getId(), order.getTotalAmount());
+            recordHistory("createSupplyOrder", order);
             return order;
         } catch (RuntimeException ex) {
+            recordHistory("createSupplyOrder", order, HistoryStatus.FAULT);
             throw logAndRethrow("createSupplyOrder[err]", ex);
         }
     }
@@ -1126,8 +1222,10 @@ public class AutosportService {
             logisticsTransports.put(transport.getId(), transport);
             log.info("addLogisticsTransport[1]: transport id={} ({}) registered for team '{}'",
                     transport.getId(), transport.getTransportType(), team.getName());
+            recordHistory("addLogisticsTransport", transport);
             return transport;
         } catch (RuntimeException ex) {
+            recordHistory("addLogisticsTransport", transport, HistoryStatus.FAULT);
             throw logAndRethrow("addLogisticsTransport[err]", ex);
         }
     }
@@ -1199,8 +1297,10 @@ public class AutosportService {
             }
             tireSets.put(tireSet.getId(), tireSet);
             log.info("addTireSet[1]: tire set '{}' registered with id={}", tireSet.getSetCode(), tireSet.getId());
+            recordHistory("addTireSet", tireSet);
             return tireSet;
         } catch (RuntimeException ex) {
+            recordHistory("addTireSet", tireSet, HistoryStatus.FAULT);
             throw logAndRethrow("addTireSet[err]", ex);
         }
     }
@@ -1225,8 +1325,10 @@ public class AutosportService {
             }
             tireSet.setCarId(carId);
             log.info("assignTireSetToCar[1]: tire set id={} assigned to car id={}", tireSetId, carId);
+            recordHistory("assignTireSetToCar", tireSet);
             return tireSet;
         } catch (RuntimeException ex) {
+            recordHistory("assignTireSetToCar", tireSets.get(tireSetId), HistoryStatus.FAULT);
             throw logAndRethrow("assignTireSetToCar[err]", ex);
         }
     }
@@ -1320,8 +1422,10 @@ public class AutosportService {
             }
             log.info("recordTireUsage[1]: usage id={} recorded for tire set id={}, wear={}%, status={}",
                     usage.getId(), tireSetId, tireSet.getWearPercent(), tireSet.getStatus());
+            recordHistory("recordTireUsage", usage);
             return usage;
         } catch (RuntimeException ex) {
+            recordHistory("recordTireUsage", usage, HistoryStatus.FAULT);
             throw logAndRethrow("recordTireUsage[err]", ex);
         }
     }

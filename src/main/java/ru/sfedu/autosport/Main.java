@@ -6,6 +6,8 @@ import java.util.List;
 import java.util.Map;
 import org.apache.logging.log4j.LogManager;
 import org.apache.logging.log4j.Logger;
+import ru.sfedu.autosport.history.HistoryContent;
+import ru.sfedu.autosport.history.HistoryRepository;
 import ru.sfedu.autosport.model.finance.FinanceCategory;
 import ru.sfedu.autosport.model.finance.FinancialTransaction;
 import ru.sfedu.autosport.model.finance.TransactionType;
@@ -31,7 +33,7 @@ import ru.sfedu.autosport.service.AutosportService;
 
 /**
  * Command-line entry point of the Autosport application.
- * Supported commands: {@code help}, {@code config}, {@code demo}.
+ * Supported commands: {@code help}, {@code config}, {@code demo}, {@code history}.
  */
 public class Main {
 
@@ -43,7 +45,8 @@ public class Main {
             "Commands:",
             "  help    - show this help",
             "  config  - show loaded environment configuration",
-            "  demo    - run an end-to-end business logic scenario",
+            "  demo    - run an end-to-end business logic scenario (object changes are stored in MongoDB)",
+            "  history - show the latest 20 object history records from MongoDB",
             "JVM options:",
             "  -Dconfig.path=environment.yml   environment configuration file",
             "  -Dlog4j.configurationFile=...   custom log4j2 configuration");
@@ -55,8 +58,7 @@ public class Main {
      */
     public static void main(String[] args) {
         log.debug("main[0]: starting Autosport CLI with {} arguments", args == null ? 0 : args.length);
-        try {
-            AutosportClient client = new AutosportClient();
+        try (AutosportClient client = new AutosportClient()) {
             if (args == null || args.length == 0) {
                 log.info("{}{}{}", System.lineSeparator(), HELP, System.lineSeparator());
                 return;
@@ -67,6 +69,7 @@ public class Main {
                         System.lineSeparator());
                 case "config" -> showConfig(client);
                 case "demo" -> runDemo(client);
+                case "history" -> showHistory(client);
                 default -> {
                     log.error("Unknown command: {}", args[0]);
                     log.info("{}{}{}", System.lineSeparator(), HELP, System.lineSeparator());
@@ -89,7 +92,30 @@ public class Main {
         log.info("team.defaultChampionshipCategory={}", client.getConfigValue(
                 Constants.TEAM_DEFAULT_CATEGORY_KEY, Constants.DEFAULT_TEAM_CATEGORY));
         log.info("db.url={}", client.getConfigValue(Constants.DB_URL_KEY, "not configured"));
-        log.info("mongo.uri={}", client.getConfigValue(Constants.MONGO_URI_KEY, "not configured"));
+        log.info("mongo.uri={}", client.getConfigValue(Constants.MONGO_URI_KEY, Constants.DEFAULT_MONGO_URI));
+        log.info("mongo.database={}", client.getConfigValue(Constants.MONGO_DATABASE_KEY,
+                Constants.DEFAULT_MONGO_DATABASE));
+        log.info("mongo.collection={}", client.getConfigValue(Constants.MONGO_COLLECTION_KEY,
+                Constants.DEFAULT_MONGO_COLLECTION));
+    }
+
+    private static void showHistory(AutosportClient client) {
+        HistoryRepository repository = client.getHistoryRepository().orElse(null);
+        if (repository == null) {
+            log.error("MongoDB history repository is not configured");
+            return;
+        }
+        try {
+            List<HistoryContent> records = repository.findLatest(20);
+            log.info("Latest object history records from MongoDB: {}", records.size());
+            for (HistoryContent record : records) {
+                log.info("HISTORY | id={} | created={} | actor={} | method={} | class={} | status={} | object={}",
+                        record.getId(), record.getCreatedDate(), record.getActor(), record.getMethodName(),
+                        record.getClassName(), record.getStatus(), record.getObject());
+            }
+        } catch (RuntimeException ex) {
+            log.error("Failed to read object history from MongoDB: {}", ex.getMessage(), ex);
+        }
     }
 
     private static void runDemo(AutosportClient client) {
@@ -237,6 +263,16 @@ public class Main {
                 service.viewMaintenanceHistory(car.getId()).size());
         List<String> reportLines = List.of(service.buildAnalyticsReport(team.getId()).split("\\R"));
         reportLines.forEach(line -> log.info("ANALYTICS | {}", line));
+        if (service.isHistoryEnabled() && client.getHistoryRepository().isPresent()) {
+            try {
+                log.info("MongoDB object history records stored: {}",
+                        client.getHistoryRepository().get().count());
+            } catch (RuntimeException ex) {
+                log.warn("Failed to count MongoDB object history records: {}", ex.getMessage());
+            }
+        } else {
+            log.warn("MongoDB object history was not recorded (storage is unavailable or disabled)");
+        }
         log.info("=== Demo completed successfully ===");
     }
 

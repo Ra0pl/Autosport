@@ -13,5 +13,6 @@ db:
 mongo:
   uri: "mongodb://localhost:27017"
   database: autosport
+  collection: history
 data:
   dir: data

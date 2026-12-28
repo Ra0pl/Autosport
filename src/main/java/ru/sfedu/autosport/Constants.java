@@ -29,12 +29,17 @@ public final class Constants {
     public static final String DB_PASSWORD_KEY = "db.password";
     public static final String MONGO_URI_KEY = "mongo.uri";
     public static final String MONGO_DATABASE_KEY = "mongo.database";
+    public static final String MONGO_COLLECTION_KEY = "mongo.collection";
     public static final String DATA_DIR_KEY = "data.dir";
 
     public static final String DEFAULT_APP_CURRENCY = "RUB";
     public static final String DEFAULT_APP_LANGUAGE = "ru";
     public static final String DEFAULT_TEAM_CATEGORY = "Touring";
     public static final double DEFAULT_TEAM_BUDGET_LIMIT = 10_000_000.0;
+    public static final String DEFAULT_MONGO_URI = "mongodb://localhost:27017";
+    public static final String DEFAULT_MONGO_DATABASE = "autosport";
+    public static final String DEFAULT_MONGO_COLLECTION = "history";
+    public static final long DEFAULT_MONGO_TIMEOUT_MS = 3_000L;
 
     private Constants() {
     }
