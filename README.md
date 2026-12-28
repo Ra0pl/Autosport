@@ -51,6 +51,18 @@ java -Dlog4j.configurationFile=path/to/log4j2.xml -jar target/Autosport-0.1.0.ja
 В PowerShell JVM-свойства с путями при необходимости заключаются в кавычки:
 `java "-Dconfig.path=environment.yml" -jar target/Autosport-0.1.0.jar config`.
 
+> **Если команда `java` запускает Java 8** (например, из `Oracle\Java\javapath`), появится ошибка
+> `UnsupportedClassVersionError ... class file version 61.0`: jar собран под Java 17+. Запускайте
+> приложение через JDK из `JAVA_HOME`:
+>
+> ```powershell
+> & "$env:JAVA_HOME\bin\java.exe" -jar target/Autosport-0.1.0.jar help
+> ```
+>
+> В `cmd.exe`: `"%JAVA_HOME%\bin\java.exe" -jar target\Autosport-0.1.0.jar help`.
+> В PowerShell команду `java` можно перенаправить на JDK 26 функцией-обёрткой в профиле
+> `Documents\WindowsPowerShell\Microsoft.PowerShell_profile.ps1`.
+
 ## Структура проекта
 
 ```text
