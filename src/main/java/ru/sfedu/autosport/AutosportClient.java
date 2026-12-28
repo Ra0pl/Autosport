@@ -1,5 +1,6 @@
 package ru.sfedu.autosport;
 
+import java.nio.file.Path;
 import java.util.Collection;
 import java.util.Comparator;
 import java.util.List;
@@ -13,8 +14,14 @@ import org.apache.logging.log4j.Logger;
 import ru.sfedu.autosport.config.ConfigManager;
 import ru.sfedu.autosport.history.HistoryRepository;
 import ru.sfedu.autosport.history.MongoHistoryRepository;
+import ru.sfedu.autosport.provider.DataProviderFactory;
+import ru.sfedu.autosport.provider.DataProviderType;
+import ru.sfedu.autosport.provider.DatabaseConfig;
+import ru.sfedu.autosport.provider.IDataProvider;
+import ru.sfedu.autosport.provider.JdbcDataProvider;
 import ru.sfedu.autosport.service.AutosportService;
 import ru.sfedu.autosport.utils.CollectionUtils;
+import ru.sfedu.autosport.utils.FileUtils;
 
 /**
  * Public API entry point of the Autosport library.
@@ -28,6 +35,7 @@ public class AutosportClient implements AutoCloseable {
     private final ConfigManager configManager;
     private final MongoHistoryRepository historyRepository;
     private final AutosportService service;
+    private final Path dataDirectory;
 
     /**
      * Creates the client, loads environment configuration and logs startup information.
@@ -52,7 +60,18 @@ public class AutosportClient implements AutoCloseable {
                 configManager.getSourcePath(), configManager.asMap().size());
         this.historyRepository = createHistoryRepository(configManager);
         this.service = new AutosportService(historyRepository);
+        this.dataDirectory = resolveDataDirectory(configManager);
+        log.info("File data providers configured: csv={}, xml={}",
+                dataDirectory.resolve("csv"), dataDirectory.resolve("xml"));
         logBasicSystemInfo();
+    }
+
+    private Path resolveDataDirectory(ConfigManager configManager) {
+        String configured = configManager.getString(Constants.DATA_DIR_KEY, Constants.DEFAULT_DATA_DIR);
+        if (configured == null || configured.isBlank()) {
+            configured = Constants.DEFAULT_DATA_DIR;
+        }
+        return Path.of(configured.trim()).toAbsolutePath().normalize();
     }
 
     private MongoHistoryRepository createHistoryRepository(ConfigManager configManager) {
@@ -102,6 +121,90 @@ public class AutosportClient implements AutoCloseable {
      */
     public AutosportService getService() {
         return service;
+    }
+
+    /**
+     * Returns the absolute root directory for file data providers.
+     * CSV files are stored in {@code <dataDir>/csv} and XML files in {@code <dataDir>/xml}.
+     *
+     * @return absolute normalized data directory
+     */
+    public Path getDataDirectory() {
+        return dataDirectory;
+    }
+
+    /**
+     * Creates a file data provider for the requested format and entity class.
+     *
+     * @param type        file format (CSV or XML)
+     * @param entityClass entity class
+     * @param <T>         entity type
+     * @return configured file data provider
+     */
+    public <T> IDataProvider<T> createDataProvider(DataProviderType type, Class<T> entityClass) {
+        log.debug("createDataProvider[0]: type={}, entity={}",
+                type, entityClass == null ? null : entityClass.getSimpleName());
+        return DataProviderFactory.create(type, entityClass, dataDirectory);
+    }
+
+    /**
+     * Creates a CSV data provider for the given domain entity class.
+     * The entity is stored at {@code <dataDir>/csv/<EntitySimpleName>.csv}.
+     *
+     * @param entityClass entity class
+     * @param <T>         entity type
+     * @return CSV data provider
+     */
+    public <T> IDataProvider<T> createCsvDataProvider(Class<T> entityClass) {
+        log.debug("createCsvDataProvider[0]: entity={}", entityClass == null ? null : entityClass.getSimpleName());
+        return DataProviderFactory.createCsv(entityClass, dataDirectory);
+    }
+
+    /**
+     * Creates an XML data provider for the given domain entity class.
+     * The entity is stored at {@code <dataDir>/xml/<EntitySimpleName>.xml}.
+     *
+     * @param entityClass entity class
+     * @param <T>         entity type
+     * @return XML data provider
+     */
+    public <T> IDataProvider<T> createXmlDataProvider(Class<T> entityClass) {
+        log.debug("createXmlDataProvider[0]: entity={}", entityClass == null ? null : entityClass.getSimpleName());
+        return DataProviderFactory.createXml(entityClass, dataDirectory);
+    }
+
+    /**
+     * Creates a JDBC data provider configured from the loaded environment configuration.
+     *
+     * @param entityClass entity class
+     * @param <T>         entity type
+     * @return JDBC data provider
+     */
+    public <T> JdbcDataProvider<T> createJdbcDataProvider(Class<T> entityClass) {
+        log.debug("createJdbcDataProvider[0]: entity={}",
+                entityClass == null ? null : entityClass.getSimpleName());
+        return DataProviderFactory.createJdbc(entityClass, configManager);
+    }
+
+    /**
+     * Returns the JDBC database settings loaded from the environment configuration.
+     *
+     * @return database configuration
+     */
+    public DatabaseConfig getDatabaseConfig() {
+        return DatabaseConfig.fromConfig(configManager);
+    }
+
+    /**
+     * Loads a file through the file utilities, wrapping missing/invalid files into
+     * {@link ru.sfedu.autosport.exception.DataProviderException}.
+     *
+     * @param fileName path to the file
+     * @return file content
+     */
+    public String uploadFile(String fileName) {
+        log.debug("uploadFile[0]: client loading file={}", fileName);
+        return FileUtils.uploadFile(fileName);
     }
 
     /**
