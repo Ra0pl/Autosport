@@ -135,7 +135,7 @@ public class SupplyOrder {
         this.supplierId = supplierId;
     }
 
-/**
+    /**
      * Derived attribute: total order amount = quantity * unit price.
      *
      * @return calculated total amount

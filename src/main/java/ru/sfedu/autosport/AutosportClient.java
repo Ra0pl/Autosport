@@ -11,6 +11,7 @@ import java.util.function.ToDoubleFunction;
 import org.apache.logging.log4j.LogManager;
 import org.apache.logging.log4j.Logger;
 import ru.sfedu.autosport.config.ConfigManager;
+import ru.sfedu.autosport.service.AutosportService;
 import ru.sfedu.autosport.utils.CollectionUtils;
 
 /**
@@ -22,6 +23,7 @@ public class AutosportClient {
     private static final Logger log = LogManager.getLogger(AutosportClient.class);
 
     private final ConfigManager configManager;
+    private final AutosportService service = new AutosportService();
 
     /**
      * Creates the client, loads environment configuration and logs startup information.
@@ -54,6 +56,15 @@ public class AutosportClient {
      */
     public ConfigManager getConfigManager() {
         return configManager;
+    }
+
+    /**
+     * Returns the business logic service used by this client.
+     *
+     * @return autosport service
+     */
+    public AutosportService getService() {
+        return service;
     }
 
     /**
