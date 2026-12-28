@@ -13,4 +13,14 @@ public class ValidationException extends AutosportException {
     public ValidationException(String message) {
         super(message);
     }
+
+    /**
+     * Creates a validation exception with a cause.
+     *
+     * @param message error description
+     * @param cause   original cause
+     */
+    public ValidationException(String message, Throwable cause) {
+        super(message, cause);
+    }
 }

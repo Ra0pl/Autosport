@@ -5,7 +5,7 @@
 настройки, этапы чемпионата и заявки экипажей, техническое обслуживание, шины, финансы, логистика и
 аналитика.
 
-Реализованы **первые три лабораторные работы** методического практикума:
+Реализованы **четыре лабораторные работы** методического практикума:
 
 1. **«Проектирование модели предметной области»** — 19 сущностей и 11 перечислений по UML-диаграмме
    классов, бизнес-логика по диаграмме вариантов использования.
@@ -16,10 +16,14 @@
    (`properties`, `yml`, `xml`), утилиты чтения каждого формата, класс `Constants`, переключение
    файла через JVM-свойство `-Dconfig.path=...`, тесты получения `List<String>` (планеты) и
    `Map<Integer, String>` (месяцы).
+4. **«История изменения объектов в MongoDB»** — entity-bean `HistoryContent`, официальный
+   MongoDB Java Driver (`mongodb-driver-sync`), репозиторий с CRUD и запросами по предметной
+   области, конвертация объектов в JSON и обратно средствами Jackson, запись истории операций
+   бизнес-логики со статусами `SUCCESS`/`FAULT`.
 
 Дополнительно реализованы **бизнес-логика** основных вариантов использования и **CLI-запуск**
-(`help`, `config`, `demo`). Хранение в CSV/XML, историю изменений в MongoDB и JDBC-провайдеры
-планируется добавить в следующих лабораторных работах.
+(`help`, `config`, `demo`, `history`). Хранение в CSV/XML и JDBC-провайдеры планируется добавить в
+следующих лабораторных работах.
 
 ## Требования
 
@@ -39,7 +43,14 @@ mvn clean package
 java -jar target/Autosport-0.1.0.jar help
 java -jar target/Autosport-0.1.0.jar config
 java -jar target/Autosport-0.1.0.jar demo
+java -jar target/Autosport-0.1.0.jar history
 ```
+
+Для записи истории в `demo` и чтения в `history` нужен запущенный MongoDB (по умолчанию
+`mongodb://localhost:27017`, база `autosport`, коллекция `history`). Без доступного сервера
+команда `demo` всё равно выполняет бизнес-сценарий: ошибка записи истории журналируется, а
+запись истории отключается до конца работы клиента. Юнит-тесты MongoDB используют встроенный
+wire-protocol сервер `mongo-java-server` и **не требуют** установленного MongoDB.
 
 Выбор файла окружения и конфигурации логгера:
 
@@ -72,17 +83,19 @@ environment.xml              те же параметры в XML
 src/main/java/ru/sfedu/autosport
 ├── Constants.java           константы JVM-свойств, ключей и значений по умолчанию
 ├── AutosportClient.java     публичный API библиотеки (конфигурация, логирование, коллекции, сервис)
-├── Main.java                CLI-точка входа (help / config / demo)
+├── Main.java                CLI-точка входа (help / config / demo / history)
 ├── config/                  ConfigManager, ConfigFormat, ConfigReader и 3 реализации чтения
-├── exception/               AutosportException, ConfigurationException, ValidationException, EntityNotFoundException
+├── exception/               AutosportException, ConfigurationException, ValidationException, EntityNotFoundException, HistoryException
+├── history/                 История объектов в MongoDB: HistoryContent, HistoryStatus, HistoryRepository,
+│                            MongoHistoryRepository, HistoryService
 ├── model/                   сущности и перечисления по UML-диаграмме классов
 │   ├── team/                Team, TeamMember (abstract), AdminStaff, MedicalStaff, Coach, Engineer, Mechanic, Driver
 │   ├── finance/             FinancialTransaction, TransactionType, FinanceCategory
 │   ├── logistics/           Supplier, SupplyOrder, LogisticsTransport и перечисления
 │   ├── fleet/               Car, CarSetup, MaintenanceRecord, TireSet, TireUsageRecord и перечисления
 │   └── racing/              Race, RaceEntry
-├── service/                 AutosportService — бизнес-логика (in-memory)
-└── utils/                   CollectionUtils — обобщённые методы над коллекциями
+├── service/                 AutosportService — бизнес-логика (in-memory) с записью истории в MongoDB
+└── utils/                   CollectionUtils — обобщённые методы над коллекциями; JsonUtils — JSON-конвертация
 src/main/resources/log4j2.xml конфигурация логгера (STDOUT + RollingFile)
 src/test/java/...             JUnit 5 тесты
 src/test/resources/config/    тестовые конфигурации со списком планет и картой месяцев
@@ -155,6 +168,38 @@ src/test/resources/config/    тестовые конфигурации со с�
   `ConfigManagerTest` и `AutosportClientTest` проверяют получение списка планет и карты месяцев для
   всех трёх форматов.
 
+## Лабораторная 4. История изменения объектов в MongoDB
+
+- `HistoryContent` — entity-bean, сохраняемый в MongoDB: `id` (UUID-строка), `className`
+  (`getSimpleName()`), `createdDate`, `actor` (по умолчанию `system` из `Constants.DEFAULT_ACTOR`),
+  `methodName`, `object` (`Map<String, Object>` — JSON-представление состояния объекта после
+  операции), `status` (`HistoryStatus.SUCCESS` или `FAULT`).
+- `JsonUtils` — конвертация объектов в JSON-совместимую карту (`objectToMap`), в JSON-строку
+  (`objectToJson`), обратно в объект (`mapToObject`, `jsonToObject`) и списка карт в список
+  объектов (`jsonArrayToObjectList`). Поддерживаются `java.time` (`LocalDate`, `LocalDateTime`)
+  и перечисления; ошибки конвертации оборачиваются в `ValidationException`.
+- `HistoryRepository` — интерфейс репозитория: `save`, `findById`, `findAll`, `findLatest`,
+  `findByClassName`, `findByObjectId`, `findByClassNameAndObjectId`, `findByMethodName`,
+  `findByStatus`, `findByActor`, `findByDateRange`, `count`, `deleteById`, `deleteAll`.
+- `MongoHistoryRepository` — реализация на официальном драйвере `mongodb-driver-sync`
+  (MongoDB 5+). Подключение настраивается в `environment.properties` / `.yml` / `.xml`:
+  `mongo.uri` (`mongodb://localhost:27017`), `mongo.database` (`autosport`), `mongo.collection`
+  (`history`). Документ содержит поля `_id`, `className`, `createdDate`, `actor`, `methodName`,
+  `object`, `status`. Клиент создаётся лениво при первой операции, поддерживается `close()`.
+- `HistoryService` — формирует `HistoryContent` и сохраняет через `HistoryRepository`.
+- `AutosportService` принимает `HistoryRepository` (конструктор `AutosportService(historyRepository)`;
+  без аргументов история отключена). Изменяющие методы бизнес-логики записывают `SUCCESS` с
+  состоянием объекта после операции, а при исключении — `FAULT` с переданным/текущим состоянием.
+  Ошибка хранилища журналируется и отключает запись истории, не прерывая бизнес-операцию.
+- `AutosportClient` создаёт `MongoHistoryRepository` из конфигурации, передаёт его в
+  `AutosportService` и закрывает при `close()`; `AutosportClient.getHistoryRepository()` возвращает
+  репозиторий для запросов (команда CLI `history` показывает последние 20 записей).
+- Тесты `MongoHistoryRepositoryTest`, `HistoryServiceTest`, `AutosportServiceHistoryTest`,
+  `AutosportClientHistoryTest`, `JsonUtilsTest` проверяют сохранение entity-bean, запросы,
+  конвертацию JSON, запись `SUCCESS`/`FAULT`, работу с конфигурацией и устойчивость к недоступной
+  БД. Используется встроенный сервер `de.bwaldvogel:mongo-java-server` (test scope), поэтому
+  внешний MongoDB для `mvn test` не требуется.
+
 ## Тестирование
 
 ```bash
@@ -164,6 +209,12 @@ mvn clean test
 Тесты JUnit 5:
 
 - `CollectionUtilsTest` — позитивные и негативные сценарии обобщённых методов;
+- `JsonUtilsTest` — конвертация объектов/списков в JSON-карты и обратно, `java.time`, ошибки;
+- `MongoHistoryRepositoryTest` — сохранение `HistoryContent`, CRUD, запросы по классу, объекту,
+  методу, статусу, автору, диапазону дат, закрытый репозиторий, конфигурация;
+- `HistoryServiceTest` — формирование записей истории, актор по умолчанию, валидация;
+- `AutosportServiceHistoryTest` — запись `SUCCESS`/`FAULT` бизнес-операциями, деградация без MongoDB;
+- `AutosportClientHistoryTest` — связывание клиента, конфигурации и MongoDB-репозитория;
 - `LoggingConfigTest` — наличие консольного и файлового аппендеров, уровень `DEBUG`, запись сообщения
   в файл `logs/autosport.log`;
 - `ConfigManagerTest` — чтение properties/YAML/XML, `List<String>`, `Map<Integer, String>`, значения по
@@ -171,7 +222,7 @@ mvn clean test
 - `AutosportClientTest` — API клиента, конфигурация, обобщённые методы;
 - `AutosportServiceTest` — позитивные и негативные сценарии бизнес-логики (участники, болиды и
   версии настроек, заявки и результаты гонок, ТО и финансы, шины/логистика, аналитика);
-- `MainTest` — smoke-тесты CLI-команд `help`, `config`, `demo`.
+- `MainTest` — smoke-тесты CLI-команд `help`, `config`, `demo`, `history`, неизвестной команды.
 
 ## Git Flow
 
@@ -180,13 +231,13 @@ mvn clean test
 - `main` — стабильные релизы (начальный коммит; релизы вливаются из `release/*`);
 - `develop` — интеграционная ветка;
 - `feature/lab1-domain-model`, `feature/lab2-logging`, `feature/lab3-environment-config`,
-  `feature/business-logic` — ветки лабораторных работ, влитые в `develop` через `--no-ff`.
+  `feature/business-logic`, `feature/mongodb-history` — ветки лабораторных работ, влитые в
+  `develop` через `--no-ff`.
 
 ## Следующие шаги (следующие лабораторные)
 
-1. История изменения объектов в MongoDB (`HistoryContent`, конвертация JSON Jackson).
-2. API для файловых источников данных CSV/XML (`IDataProvider`, `DataProviderCsv`, `DataProviderXml`)
+1. API для файловых источников данных CSV/XML (`IDataProvider`, `DataProviderCsv`, `DataProviderXml`)
    для каждой сущности.
-3. Обработка ошибок и тесты с ожидаемыми исключениями.
-4. JDBC-провайдер с переключением платформы СУБД через конфигурацию.
-5. Расширение CLI до сигнатуры `<провайдер> <операция> <данные>`.
+2. Обработка ошибок и тесты с ожидаемыми исключениями.
+3. JDBC-провайдер с переключением платформы СУБД через конфигурацию.
+4. Расширение CLI до сигнатуры `<провайдер> <операция> <данные>`.

@@ -10,5 +10,6 @@
     <property name="db.password"></property>
     <property name="mongo.uri">mongodb://localhost:27017</property>
     <property name="mongo.database">autosport</property>
+    <property name="mongo.collection">history</property>
     <property name="data.dir">data</property>
 </configuration>
