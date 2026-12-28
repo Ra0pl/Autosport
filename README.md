@@ -32,24 +32,24 @@
 # запуск всех тестов
 mvn clean test
 
-# сборка исполняемого jar (target/Autosport-1.0-SNAPSHOT.jar)
+# сборка исполняемого jar (target/Autosport-0.1.0.jar)
 mvn clean package
 
 # команды CLI (вывод идёт через логгер, а не System.out)
-java -jar target/Autosport-1.0-SNAPSHOT.jar help
-java -jar target/Autosport-1.0-SNAPSHOT.jar config
-java -jar target/Autosport-1.0-SNAPSHOT.jar demo
+java -jar target/Autosport-0.1.0.jar help
+java -jar target/Autosport-0.1.0.jar config
+java -jar target/Autosport-0.1.0.jar demo
 ```
 
 Выбор файла окружения и конфигурации логгера:
 
 ```bash
-java -Dconfig.path=environment.yml -jar target/Autosport-1.0-SNAPSHOT.jar config
-java -Dlog4j.configurationFile=path/to/log4j2.xml -jar target/Autosport-1.0-SNAPSHOT.jar demo
+java -Dconfig.path=environment.yml -jar target/Autosport-0.1.0.jar config
+java -Dlog4j.configurationFile=path/to/log4j2.xml -jar target/Autosport-0.1.0.jar demo
 ```
 
 В PowerShell JVM-свойства с путями при необходимости заключаются в кавычки:
-`java "-Dconfig.path=environment.yml" -jar target/Autosport-1.0-SNAPSHOT.jar config`.
+`java "-Dconfig.path=environment.yml" -jar target/Autosport-0.1.0.jar config`.
 
 ## Структура проекта
 

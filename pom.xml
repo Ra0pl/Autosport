@@ -6,7 +6,7 @@
 
     <groupId>ru.sfedu.autosport</groupId>
     <artifactId>Autosport</artifactId>
-    <version>1.0-SNAPSHOT</version>
+    <version>0.1.0</version>
     <packaging>jar</packaging>
     <name>Autosport</name>
     <description>CLI library for autosport team management (SFEDU architecture labs)</description>
