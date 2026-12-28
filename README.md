@@ -5,7 +5,7 @@
 настройки, этапы чемпионата и заявки экипажей, техническое обслуживание, шины, финансы, логистика и
 аналитика.
 
-Реализованы **четыре лабораторные работы** методического практикума:
+Реализованы **все лабораторные работы** методического практикума:
 
 1. **«Проектирование модели предметной области»** — 19 сущностей и 11 перечислений по UML-диаграмме
    классов, бизнес-логика по диаграмме вариантов использования.
@@ -20,10 +20,22 @@
    MongoDB Java Driver (`mongodb-driver-sync`), репозиторий с CRUD и запросами по предметной
    области, конвертация объектов в JSON и обратно средствами Jackson, запись истории операций
    бизнес-логики со статусами `SUCCESS`/`FAULT`.
+5. **«Реализация API для работы с файловыми источниками данных»** — обобщённый интерфейс
+   `IDataProvider<T>`, реализации `DataProviderCsv<T>` (OpenCSV) и `DataProviderXml<T>`
+   (Simple XML), отдельный файл на каждую сущность, фабрика `DataProviderFactory`.
+6. **«Обработка ошибок»** — `FileUtils` и тесты `FileUtilsTest`: проверка пути к файлу,
+   контроль содержимого и количества записей, позитивные и негативные сценарии с ожидаемыми
+   исключениями.
+7. **«Реализация API для работы с базами данных»** — `JdbcDataProvider<T>` (JDBC CRUD, отдельная
+   таблица на сущность), переключение платформы СУБД через `db.platform` (`h2` или `mysql`),
+   `DatabaseConfig`, `DatabasePlatform`, тесты `JdbcDataProviderTest`.
+8. **«Создание Unit тестов»** — `TestBase` с фабриками тестовых сущностей, наследуемые контрактные
+   тесты `AbstractFileDataProviderTest` для CSV и XML, позитивные и негативные тесты каждого
+   метода API.
 
 Дополнительно реализованы **бизнес-логика** основных вариантов использования и **CLI-запуск**
-(`help`, `config`, `demo`, `history`). Хранение в CSV/XML и JDBC-провайдеры планируется добавить в
-следующих лабораторных работах.
+(`help`, `config`, `demo`, `history`, `files`, а также CRUD-команды провайдеров `csv`, `xml`, `jdbc`,
+`h2`, `mysql`).
 
 ## Требования
 
@@ -44,6 +56,46 @@ java -jar target/Autosport-0.1.0.jar help
 java -jar target/Autosport-0.1.0.jar config
 java -jar target/Autosport-0.1.0.jar demo
 java -jar target/Autosport-0.1.0.jar history
+java -jar target/Autosport-0.1.0.jar files
+
+# CRUD через файловые и JDBC-провайдеры: <provider> <operation> <entity> [data]
+java -jar target/Autosport-0.1.0.jar csv save Team "{\"name\":\"Falcon\",\"baseLocation\":\"Rostov\",\"foundedYear\":2010}"
+java -jar target/Autosport-0.1.0.jar csv list Team
+java -jar target/Autosport-0.1.0.jar xml save Team "{\"name\":\"Falcon\",\"baseLocation\":\"Rostov\",\"foundedYear\":2010}"
+java -jar target/Autosport-0.1.0.jar xml get Team 1
+java -jar target/Autosport-0.1.0.jar jdbc save Car "{\"chassisNumber\":\"CAR-1\",\"model\":\"F1\",\"status\":\"READY\"}"
+java -jar target/Autosport-0.1.0.jar jdbc list Car
+java -jar target/Autosport-0.1.0.jar csv path Team
+```
+
+Операции провайдеров: `init`, `save`, `get`, `update`, `delete`, `deleteall`, `list`, `path`.
+Провайдеры: `csv`, `xml`, `jdbc` (платформа из `db.platform`), `h2`, `mysql`.
+Для получения актуального пути к файлу используйте команду `csv path <Entity>` или `xml path <Entity>`.
+
+### Где сохраняются файлы
+
+Корневой каталог задаётся параметром `data.dir` в `environment.properties` / `.yml` / `.xml`
+(по умолчанию `data`, относительно рабочего каталога запуска). Файлы создаются автоматически
+при первой операции или по команде `init`; каталоги `data/` добавлены в `.gitignore`.
+
+| Провайдер | Платформа | Расположение |
+|---|---|---|
+| CSV | H2/MySQL не используется | `<data.dir>/csv/<Entity>.csv` (например, `data/csv/Team.csv`) |
+| XML | H2/MySQL не используется | `<data.dir>/xml/<Entity>.xml` (например, `data/xml/Car.xml`) |
+| JDBC (`jdbc`) | `db.platform` из конфигурации | таблица `autosport_<entity>` в БД `db.url` (например, `autosport_team`) |
+| JDBC (`h2`) | H2 (`jdbc:h2:mem:autosport;DB_CLOSE_DELAY=-1`) | таблица `autosport_<entity>` в H2 |
+| JDBC (`mysql`) | MySQL (`jdbc:mysql://localhost:3306/autosport`) | таблица `autosport_<entity>` в MySQL |
+
+Для каждой доменной сущности создаётся отдельный файл/таблица; в CSV первая строка — заголовок
+с именами полей, в XML — корневой элемент `<records>` с элементами `<record>` и `<field name="...">`,
+в JDBC таблица содержит колонки `id BIGINT PRIMARY KEY` и `payload CLOB/LONGTEXT` с JSON-состоянием
+объекта.
+
+Примеры запуска с явным конфигом и логгером (как в сигнатуре методички):
+
+```bash
+java -Dconfig.path=environment.properties -Dlog4j.configurationFile=src/main/resources/log4j2.xml \
+  -jar target/Autosport-0.1.0.jar csv save Team "{\"name\":\"Falcon\",\"foundedYear\":2010}"
 ```
 
 Для записи истории в `demo` и чтения в `history` нужен запущенный MongoDB (по умолчанию
@@ -83,11 +135,15 @@ environment.xml              те же параметры в XML
 src/main/java/ru/sfedu/autosport
 ├── Constants.java           константы JVM-свойств, ключей и значений по умолчанию
 ├── AutosportClient.java     публичный API библиотеки (конфигурация, логирование, коллекции, сервис)
-├── Main.java                CLI-точка входа (help / config / demo / history)
+├── Main.java                CLI-точка входа (help / config / demo / history / files / провайдеры)
 ├── config/                  ConfigManager, ConfigFormat, ConfigReader и 3 реализации чтения
-├── exception/               AutosportException, ConfigurationException, ValidationException, EntityNotFoundException, HistoryException
+├── exception/               AutosportException, ConfigurationException, ValidationException,
+│                            EntityNotFoundException, HistoryException, DataProviderException
 ├── history/                 История объектов в MongoDB: HistoryContent, HistoryStatus, HistoryRepository,
 │                            MongoHistoryRepository, HistoryService
+├── provider/                IDataProvider, AbstractFileDataProvider, DataProviderCsv, DataProviderXml,
+│                            JdbcDataProvider, DataProviderFactory, DataProviderType, DatabaseConfig,
+│                            DatabasePlatform, EntityRegistry
 ├── model/                   сущности и перечисления по UML-диаграмме классов
 │   ├── team/                Team, TeamMember (abstract), AdminStaff, MedicalStaff, Coach, Engineer, Mechanic, Driver
 │   ├── finance/             FinancialTransaction, TransactionType, FinanceCategory
@@ -95,7 +151,8 @@ src/main/java/ru/sfedu/autosport
 │   ├── fleet/               Car, CarSetup, MaintenanceRecord, TireSet, TireUsageRecord и перечисления
 │   └── racing/              Race, RaceEntry
 ├── service/                 AutosportService — бизнес-логика (in-memory) с записью истории в MongoDB
-└── utils/                   CollectionUtils — обобщённые методы над коллекциями; JsonUtils — JSON-конвертация
+└── utils/                   CollectionUtils — обобщённые методы над коллекциями; JsonUtils — JSON-конвертация;
+                             FileUtils — загрузка файлов и контроль содержимого (обработка ошибок)
 src/main/resources/log4j2.xml конфигурация логгера (STDOUT + RollingFile)
 src/test/java/...             JUnit 5 тесты
 src/test/resources/config/    тестовые конфигурации со списком планет и картой месяцев
@@ -200,6 +257,57 @@ src/test/resources/config/    тестовые конфигурации со с�
   БД. Используется встроенный сервер `de.bwaldvogel:mongo-java-server` (test scope), поэтому
   внешний MongoDB для `mvn test` не требуется.
 
+## Лабораторная 5. Файловые источники данных CSV и XML
+
+- `IDataProvider<T>` — общий обобщённый интерфейс CRUD: `initDataSource`, `saveRecord`,
+  `updateRecord`, `deleteRecord(T)`, `deleteRecord(long)`, `getRecordById` (возвращает `Optional<T>`),
+  `getAllRecords` (неизменяемый список), `deleteAll`, `getDataSourcePath`, `getEntityClass`,
+  `getDataSourceDescription`.
+- `AbstractFileDataProvider<T>` — общая реализация для файловых форматов: определяет пути
+  `<data.dir>/<csv|xml>/<Entity>.<ext>`, разрешает поля сущности через Jackson, генерирует
+  идентификаторы, атомарно перезаписывает файл (temp-файл + `ATOMIC_MOVE`), оборачивает ошибки
+  в `DataProviderException`, пишет журнал `DEBUG`/`INFO`/`ERROR`.
+- `DataProviderCsv<T>` — OpenCSV 5.10: заголовок с именами полей, корректное экранирование запятых,
+  кавычек и переводов строк.
+- `DataProviderXml<T>` — Simple XML 2.7.1: `<records><record><field name="...">...</field></record></records>`,
+  экранирование спецсимволов, пустой корень читается как пустой список.
+- `DataProviderType` — перечисление `CSV`/`XML` с именем каталога и расширением.
+- `DataProviderFactory` — `create(type, entity, dir)`, `createCsv`, `createXml`, `createJdbc`.
+- `EntityRegistry` — реестр 18 конкретных сущностей для CLI и провайдеров.
+- `AutosportClient` предоставляет `getDataDirectory()`, `createCsvDataProvider`,
+  `createXmlDataProvider`, `createDataProvider`, `createJdbcDataProvider`, `getDatabaseConfig()`.
+
+## Лабораторная 6. Обработка ошибок
+
+- `FileUtils` — методы `uploadFile`, `readLines`, `countRecords`, `getLine`, `exists`:
+  проверка имени/пути, отсутствующего файла, каталога вместо файла, чтение строк через Stream API,
+  контроль количества непустых записей и диапазона строк. Используются `try-catch-finally`,
+  try-with-resources, оборачивание `IOException` в `DataProviderException` и валидация аргументов
+  через `ValidationException`.
+- `FileUtilsTest` содержит положительные и отрицательные сценарии для каждого метода, включая
+  принудительно некорректные имена, отсутствующие файлы, каталог вместо файла, неверный номер
+  строки и ошибку чтения через `AutosportClient.uploadFile`.
+- Для ошибок файловых провайдеров добавлены отдельные негативные тесты: битый CSV/XML,
+  недоступный каталог, неверные аргументы, отсутствующая запись.
+
+## Лабораторная 7. JDBC-провайдер и переключение платформы СУБД
+
+- `JdbcDataProvider<T>` реализует `IDataProvider<T>` поверх JDBC: для каждой сущности своя таблица
+  `autosport_<entity>` (`id BIGINT PRIMARY KEY`, `payload CLOB/LONGTEXT` с JSON-состоянием объекта),
+  поддержаны `initDataSource`, `saveRecord` (генерация id/замена/вставка), `updateRecord`,
+  `deleteRecord(T/long)`, `getRecordById` (`Optional`), `getAllRecords`, `deleteAll`.
+- `DatabasePlatform` — `H2` (`h2`, драйвер `org.h2.Driver`, тип `CLOB`) и `MYSQL` (`mysql`, драйвер
+  `com.mysql.cj.jdbc.Driver`, тип `LONGTEXT`); алиасы `hsql`/`hsqldb` → H2, `mariadb` → MySQL.
+- `DatabaseConfig` читает `db.platform`, `db.url`, `db.user`, `db.password` из
+  `environment.properties`/`.yml`/`.xml`; `withPlatform` позволяет переключить платформу,
+  подставив её URL по умолчанию при смене семейства.
+- В `pom.xml` добавлены `com.h2database:h2`, `com.mysql:mysql-connector-j`,
+  `com.opencsv:opencsv`, `org.simpleframework:simple-xml`.
+- `JdbcDataProviderTest` проверяет CRUD, генерацию id, даты/перечисления/`null`/наследование,
+  отдельные таблицы для всех сущностей, ошибки аргументов и соединения, переключение платформы
+  через конфиг и фабрику. Тесты используют in-memory H2 и не требуют установленной СУБД;
+  MySQL-профиль проверяется на уровне конфигурации и URL/драйвера.
+
 ## Тестирование
 
 ```bash
@@ -222,7 +330,16 @@ mvn clean test
 - `AutosportClientTest` — API клиента, конфигурация, обобщённые методы;
 - `AutosportServiceTest` — позитивные и негативные сценарии бизнес-логики (участники, болиды и
   версии настроек, заявки и результаты гонок, ТО и финансы, шины/логистика, аналитика);
-- `MainTest` — smoke-тесты CLI-команд `help`, `config`, `demo`, `history`, неизвестной команды.
+- `MainTest` — smoke-тесты CLI-команд `help`, `config`, `demo`, `history`, неизвестной команды;
+- `AbstractFileDataProviderTest` (базовый класс с `TestBase`) и наследники `DataProviderCsvTest`,
+  `DataProviderXmlTest` — контрактные позитивные/негативные тесты всех CRUD-методов, форматов
+  файлов, экранирования, дат/перечислений, наследования и повреждённых данных;
+- `DataProviderFactoryTest` — создание CSV/XML провайдеров, инициализация всех 18 сущностей
+  в обоих форматах, ошибки аргументов и неподдерживаемой сущности;
+- `JdbcDataProviderTest` — CRUD, таблицы, конфигурация платформы H2/MySQL, ошибки соединения;
+- `FileUtilsTest` — позитивные и негативные сценарии обработки ошибок файлов;
+- `ProviderCliTest` — интеграционные тесты `AutosportClient` и CLI-команд провайдеров
+  (`csv`/`xml`/`jdbc`/`h2`/`mysql`, `files`, некорректные команды).
 
 ## Git Flow
 
@@ -232,12 +349,6 @@ mvn clean test
 - `develop` — интеграционная ветка;
 - `feature/lab1-domain-model`, `feature/lab2-logging`, `feature/lab3-environment-config`,
   `feature/business-logic`, `feature/mongodb-history` — ветки лабораторных работ, влитые в
-  `develop` через `--no-ff`.
-
-## Следующие шаги (следующие лабораторные)
-
-1. API для файловых источников данных CSV/XML (`IDataProvider`, `DataProviderCsv`, `DataProviderXml`)
-   для каждой сущности.
-2. Обработка ошибок и тесты с ожидаемыми исключениями.
-3. JDBC-провайдер с переключением платформы СУБД через конфигурацию.
-4. Расширение CLI до сигнатуры `<провайдер> <операция> <данные>`.
+  `develop` через `--no-ff`;
+- `feature/data-providers` — файловые (CSV/XML), JDBC-провайдеры, обработка ошибок и тесты,
+  влитая в `develop` через `--no-ff`.

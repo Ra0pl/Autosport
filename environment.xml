@@ -5,6 +5,7 @@
     <property name="app.language">ru</property>
     <property name="team.defaultBudgetLimit">10000000</property>
     <property name="team.defaultChampionshipCategory">Touring</property>
+    <property name="db.platform">h2</property>
     <property name="db.url">jdbc:h2:mem:autosport;DB_CLOSE_DELAY=-1</property>
     <property name="db.user">sa</property>
     <property name="db.password"></property>

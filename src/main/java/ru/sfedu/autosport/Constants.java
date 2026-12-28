@@ -24,6 +24,7 @@ public final class Constants {
     public static final String APP_LANGUAGE_KEY = "app.language";
     public static final String TEAM_DEFAULT_BUDGET_LIMIT_KEY = "team.defaultBudgetLimit";
     public static final String TEAM_DEFAULT_CATEGORY_KEY = "team.defaultChampionshipCategory";
+    public static final String DB_PLATFORM_KEY = "db.platform";
     public static final String DB_URL_KEY = "db.url";
     public static final String DB_USER_KEY = "db.user";
     public static final String DB_PASSWORD_KEY = "db.password";
@@ -40,6 +41,12 @@ public final class Constants {
     public static final String DEFAULT_MONGO_DATABASE = "autosport";
     public static final String DEFAULT_MONGO_COLLECTION = "history";
     public static final long DEFAULT_MONGO_TIMEOUT_MS = 3_000L;
+    public static final String DEFAULT_DATA_DIR = "data";
+    public static final String DEFAULT_DB_PLATFORM = "h2";
+    public static final String DEFAULT_H2_URL = "jdbc:h2:mem:autosport;DB_CLOSE_DELAY=-1";
+    public static final String DEFAULT_MYSQL_URL = "jdbc:mysql://localhost:3306/autosport";
+    public static final String DEFAULT_DB_USER = "sa";
+    public static final String DEFAULT_DB_PASSWORD = "";
 
     private Constants() {
     }
