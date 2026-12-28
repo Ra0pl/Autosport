@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<configuration>
+    <property name="app.name">Autosport</property>
+    <property name="app.currency">RUB</property>
+    <property name="app.language">ru</property>
+    <property name="team.defaultBudgetLimit">10000000</property>
+    <property name="team.defaultChampionshipCategory">Touring</property>
+    <property name="db.url">jdbc:h2:mem:autosport;DB_CLOSE_DELAY=-1</property>
+    <property name="db.user">sa</property>
+    <property name="db.password"></property>
+    <property name="mongo.uri">mongodb://localhost:27017</property>
+    <property name="mongo.database">autosport</property>
+    <property name="data.dir">data</property>
+</configuration>
