@@ -1,0 +1,21 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<configuration>
+    <property name="app.name">Autosport</property>
+    <property name="app.currency">RUB</property>
+    <property name="app.language">ru</property>
+    <property name="team.defaultBudgetLimit">10000000</property>
+    <property name="team.defaultChampionshipCategory">Touring</property>
+    <property name="planets">Земля,Сатурн,Марс,Венера</property>
+    <property name="months.1">Январь</property>
+    <property name="months.2">Февраль</property>
+    <property name="months.3">Март</property>
+    <property name="months.4">Апрель</property>
+    <property name="months.5">Май</property>
+    <property name="months.6">Июнь</property>
+    <property name="months.7">Июль</property>
+    <property name="months.8">Август</property>
+    <property name="months.9">Сентябрь</property>
+    <property name="months.10">Октябрь</property>
+    <property name="months.11">Ноябрь</property>
+    <property name="months.12">Декабрь</property>
+</configuration>
