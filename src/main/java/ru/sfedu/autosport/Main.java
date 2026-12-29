@@ -1,5 +1,8 @@
 package ru.sfedu.autosport;
 
+import java.io.BufferedReader;
+import java.io.IOException;
+import java.io.InputStreamReader;
 import java.time.LocalDate;
 import java.time.LocalDateTime;
 import java.util.List;
@@ -53,38 +56,107 @@ public class Main {
             "  history - show the latest 20 object history records from MongoDB",
             "  files   - save sample records through CSV and XML data providers",
             "  database- show H2 database tables and row counts",
+            "  menu    - run interactive menu loop",
             "JVM options:",
             "  -Dconfig.path=environment.yml   environment configuration file",
             "  -Dlog4j.configurationFile=...   custom log4j2 configuration");
 
+    private static final String MENU = String.join(System.lineSeparator(),
+            "========== Autosport Menu ==========",
+            "  1 - Показать справку",
+            "  2 - Показать конфигурацию",
+            "  3 - Запустить демо-сценарий",
+            "  4 - Показать историю MongoDB",
+            "  5 - Сохранить примеры CSV/XML",
+            "  6 - Показать таблицы и счётчики H2",
+            "  0 - Выход",
+            "====================================");
+
     /**
-     * Application entry point.
+     * Application entry point. Without arguments (or with {@code menu}) starts an
+     * interactive menu loop; a single argument executes one command and exits.
      *
      * @param args command-line arguments
      */
     public static void main(String[] args) {
         log.debug("main[0]: starting Autosport CLI with {} arguments", args == null ? 0 : args.length);
         try (AutosportClient client = new AutosportClient()) {
-            if (args == null || args.length == 0) {
-                log.info("{}{}{}", System.lineSeparator(), HELP, System.lineSeparator());
+            if (args == null || args.length == 0 || "menu".equalsIgnoreCase(args[0].trim())) {
+                runInteractiveMenu(client);
                 return;
             }
-            String command = args[0].toLowerCase();
-            switch (command) {
-                case "help", "-h", "--help" -> log.info("{}{}{}", System.lineSeparator(), HELP,
-                        System.lineSeparator());
-                case "config" -> showConfig(client);
-                case "demo" -> runDemo(client);
-                case "history" -> showHistory(client);
-                case "files" -> runFilesDemo(client);
-                case "database", "db" -> showDatabase(client);
-                default -> {
-                    log.error("Unknown command: {}", args[0]);
-                    log.info("{}{}{}", System.lineSeparator(), HELP, System.lineSeparator());
-                }
-            }
+            executeCommand(client, args[0]);
         } catch (RuntimeException ex) {
             log.error("Application failed: {}", ex.getMessage(), ex);
+        }
+    }
+
+    private static void runInteractiveMenu(AutosportClient client) {
+        log.info("{}{}{}", System.lineSeparator(), MENU, System.lineSeparator());
+        try (BufferedReader reader = new BufferedReader(new InputStreamReader(System.in))) {
+            boolean running = true;
+            while (running) {
+                log.info("Выберите пункт меню: ");
+                String line;
+                try {
+                    line = reader.readLine();
+                } catch (IOException ex) {
+                    log.error("Failed to read menu input: {}", ex.getMessage());
+                    break;
+                }
+                if (line == null) {
+                    log.info("Menu input closed, exiting");
+                    break;
+                }
+                String choice = line.trim();
+                if (choice.isEmpty()) {
+                    continue;
+                }
+                running = handleMenuChoice(client, choice);
+            }
+        } catch (IOException ex) {
+            log.error("Failed to close menu input: {}", ex.getMessage());
+        }
+    }
+
+    private static boolean handleMenuChoice(AutosportClient client, String choice) {
+        String normalized = choice.toLowerCase();
+        if ("0".equals(normalized) || "exit".equals(normalized) || "quit".equals(normalized)
+                || "q".equals(normalized) || "выход".equals(normalized)) {
+            log.info("Выход из меню");
+            return false;
+        }
+        try {
+            switch (normalized) {
+                case "1", "help" -> log.info("{}{}{}", System.lineSeparator(), HELP, System.lineSeparator());
+                case "2", "config" -> showConfig(client);
+                case "3", "demo" -> runDemo(client);
+                case "4", "history" -> showHistory(client);
+                case "5", "files" -> runFilesDemo(client);
+                case "6", "database", "db" -> showDatabase(client);
+                default -> log.error("Unknown menu item: {}", choice);
+            }
+        } catch (RuntimeException ex) {
+            log.error("Menu action failed: {}", ex.getMessage(), ex);
+        }
+        log.info("{}{}{}", System.lineSeparator(), MENU, System.lineSeparator());
+        return true;
+    }
+
+    private static void executeCommand(AutosportClient client, String rawCommand) {
+        String command = rawCommand.trim().toLowerCase();
+        switch (command) {
+            case "help", "-h", "--help" -> log.info("{}{}{}", System.lineSeparator(), HELP,
+                    System.lineSeparator());
+            case "config" -> showConfig(client);
+            case "demo" -> runDemo(client);
+            case "history" -> showHistory(client);
+            case "files" -> runFilesDemo(client);
+            case "database", "db" -> showDatabase(client);
+            default -> {
+                log.error("Unknown command: {}", rawCommand);
+                log.info("{}{}{}", System.lineSeparator(), HELP, System.lineSeparator());
+            }
         }
     }
 
