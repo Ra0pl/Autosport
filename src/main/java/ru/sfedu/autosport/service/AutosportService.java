@@ -2,6 +2,7 @@ package ru.sfedu.autosport.service;
 
 import java.time.LocalDate;
 import java.time.LocalDateTime;
+import java.util.ArrayList;
 import java.util.Collections;
 import java.util.Comparator;
 import java.util.LinkedHashMap;
@@ -277,6 +278,120 @@ public class AutosportService {
     public List<Team> getAllTeams() {
         log.debug("getAllTeams[0]: returning {} teams", teams.size());
         return List.copyOf(teams.values());
+    }
+
+    /**
+     * Updates mutable attributes of an existing team while preserving its identifier and balance.
+     *
+     * @param teamId      team identifier
+     * @param updatedData new team data
+     * @return updated team
+     */
+    public Team updateTeam(long teamId, Team updatedData) {
+        log.debug("updateTeam[0]: teamId={}", teamId);
+        try {
+            Team existing = requireTeam(teamId);
+            if (updatedData == null) {
+                throw new ValidationException("Updated team must not be null");
+            }
+            validateTeam(updatedData);
+            updatedData.setId(existing.getId());
+            updatedData.setCurrentBalance(existing.getCurrentBalance());
+            if (updatedData.getBaseCurrency() == null || updatedData.getBaseCurrency().isBlank()) {
+                updatedData.setBaseCurrency(existing.getBaseCurrency());
+            }
+            if (updatedData.getSeasonBudgetLimit() <= 0) {
+                updatedData.setSeasonBudgetLimit(existing.getSeasonBudgetLimit());
+            }
+            if (updatedData.getChampionshipCategory() == null
+                    || updatedData.getChampionshipCategory().isBlank()) {
+                updatedData.setChampionshipCategory(existing.getChampionshipCategory());
+            }
+            teams.put(teamId, updatedData);
+            persist("updateTeam[db]", () -> database.getTeamProvider().saveRecord(updatedData));
+            log.info("updateTeam[1]: team id={} updated", teamId);
+            recordHistory("updateTeam", updatedData);
+            return updatedData;
+        } catch (RuntimeException ex) {
+            recordHistory("updateTeam", updatedData, HistoryStatus.FAULT);
+            throw logAndRethrow("updateTeam[err]", ex);
+        }
+    }
+
+    /**
+     * Deletes a team and cascades dependent records in memory and in the database:
+     * team members, race entries of those members, supply orders, financial transactions
+     * and logistics transports are removed; cars are detached from the team.
+     *
+     * @param teamId team identifier
+     * @return {@code true} when the team was deleted
+     */
+    public boolean deleteTeam(long teamId) {
+        log.debug("deleteTeam[0]: teamId={}", teamId);
+        Team target = teams.get(teamId);
+        try {
+            Team existing = requireTeam(teamId);
+            Set<Long> memberIds = members.values().stream()
+                    .filter(member -> Objects.equals(member.getTeamId(), teamId))
+                    .map(TeamMember::getId)
+                    .collect(Collectors.toSet());
+            List<RaceEntry> teamEntries = raceEntries.values().stream()
+                    .filter(entry -> memberIds.contains(entry.getDriverId()))
+                    .collect(Collectors.toList());
+            for (RaceEntry entry : teamEntries) {
+                reverseRaceEntryStats(entry);
+                raceEntries.remove(entry.getId());
+                tireUsageRecords.values().forEach(usage -> {
+                    if (Objects.equals(usage.getRaceEntryId(), entry.getId())) {
+                        usage.setRaceEntryId(null);
+                    }
+                });
+            }
+            carSetups.values().forEach(setup -> {
+                if (memberIds.contains(setup.getEngineerId())) {
+                    setup.setEngineerId(null);
+                }
+            });
+            maintenanceRecords.values().forEach(record -> {
+                if (memberIds.contains(record.getMechanicId())) {
+                    record.setMechanicId(null);
+                }
+            });
+            members.keySet().removeAll(memberIds);
+
+            Set<Long> orderIds = supplyOrders.values().stream()
+                    .filter(order -> Objects.equals(order.getTeamId(), teamId))
+                    .map(SupplyOrder::getId)
+                    .collect(Collectors.toSet());
+            financialTransactions.values().forEach(transaction -> {
+                if (orderIds.contains(transaction.getSupplyOrderId())) {
+                    transaction.setSupplyOrderId(null);
+                }
+            });
+            tireSets.values().forEach(tireSet -> {
+                if (orderIds.contains(tireSet.getSupplyOrderId())) {
+                    tireSet.setSupplyOrderId(null);
+                }
+            });
+            supplyOrders.keySet().removeAll(orderIds);
+            financialTransactions.entrySet().removeIf(
+                    entry -> Objects.equals(entry.getValue().getTeamId(), teamId));
+            logisticsTransports.entrySet().removeIf(
+                    entry -> Objects.equals(entry.getValue().getTeamId(), teamId));
+            cars.values().forEach(car -> {
+                if (Objects.equals(car.getTeamId(), teamId)) {
+                    car.setTeamId(null);
+                }
+            });
+            teams.remove(teamId);
+            persist("deleteTeam[db]", () -> database.getTeamProvider().deleteRecord(teamId));
+            log.info("deleteTeam[1]: team id={} deleted", teamId);
+            recordHistory("deleteTeam", existing);
+            return true;
+        } catch (RuntimeException ex) {
+            recordHistory("deleteTeam", target, HistoryStatus.FAULT);
+            throw logAndRethrow("deleteTeam[err]", ex);
+        }
     }
 
     /**
@@ -594,6 +709,189 @@ public class AutosportService {
         }
     }
 
+    /**
+     * Updates technical attributes of an existing car while preserving its owner and status.
+     *
+     * @param carId       car identifier
+     * @param updatedData new car data
+     * @return updated car
+     */
+    public Car updateCar(long carId, Car updatedData) {
+        log.debug("updateCar[0]: carId={}", carId);
+        try {
+            Car existing = requireCar(carId);
+            if (updatedData == null) {
+                throw new ValidationException("Updated car must not be null");
+            }
+            validateCar(updatedData);
+            boolean chassisExists = cars.values().stream()
+                    .filter(car -> !Objects.equals(car.getId(), carId))
+                    .anyMatch(car -> car.getChassisNumber() != null
+                            && car.getChassisNumber().equalsIgnoreCase(updatedData.getChassisNumber()));
+            if (chassisExists) {
+                throw new ValidationException("Car with chassis number already exists: "
+                        + updatedData.getChassisNumber());
+            }
+            updatedData.setId(existing.getId());
+            updatedData.setTeamId(existing.getTeamId());
+            if (updatedData.getRole() == null) {
+                updatedData.setRole(existing.getRole());
+            }
+            if (updatedData.getStatus() == null) {
+                updatedData.setStatus(existing.getStatus());
+            }
+            cars.put(carId, updatedData);
+            persist("updateCar[db]", () -> database.getCarProvider().saveRecord(updatedData));
+            log.info("updateCar[1]: car id={} updated", carId);
+            recordHistory("updateCar", updatedData);
+            return updatedData;
+        } catch (RuntimeException ex) {
+            recordHistory("updateCar", updatedData, HistoryStatus.FAULT);
+            throw logAndRethrow("updateCar[err]", ex);
+        }
+    }
+
+    /**
+     * Deletes a car together with its setups, maintenance records and race entries.
+     * Tire sets previously mounted on the car are detached.
+     *
+     * @param carId car identifier
+     * @return {@code true} when the car was deleted
+     */
+    public boolean deleteCar(long carId) {
+        log.debug("deleteCar[0]: carId={}", carId);
+        Car target = cars.get(carId);
+        try {
+            Car existing = requireCar(carId);
+            List<RaceEntry> carEntries = raceEntries.values().stream()
+                    .filter(entry -> Objects.equals(entry.getCarId(), carId))
+                    .collect(Collectors.toList());
+            for (RaceEntry entry : carEntries) {
+                reverseRaceEntryStats(entry);
+                raceEntries.remove(entry.getId());
+                tireUsageRecords.values().forEach(usage -> {
+                    if (Objects.equals(usage.getRaceEntryId(), entry.getId())) {
+                        usage.setRaceEntryId(null);
+                    }
+                });
+            }
+            carSetups.entrySet().removeIf(entry -> Objects.equals(entry.getValue().getCarId(), carId));
+            maintenanceRecords.entrySet().removeIf(
+                    entry -> Objects.equals(entry.getValue().getCarId(), carId));
+            tireSets.values().forEach(tireSet -> {
+                if (Objects.equals(tireSet.getCarId(), carId)) {
+                    tireSet.setCarId(null);
+                }
+            });
+            cars.remove(carId);
+            repairCostsByCar.remove(carId);
+            persist("deleteCar[db]", () -> database.getCarProvider().deleteRecord(carId));
+            log.info("deleteCar[1]: car id={} deleted", carId);
+            recordHistory("deleteCar", existing);
+            return true;
+        } catch (RuntimeException ex) {
+            recordHistory("deleteCar", target, HistoryStatus.FAULT);
+            throw logAndRethrow("deleteCar[err]", ex);
+        }
+    }
+
+    /**
+     * Finds a car setup by identifier.
+     *
+     * @param id setup identifier
+     * @return optional setup
+     */
+    public Optional<CarSetup> getCarSetupById(long id) {
+        Optional<CarSetup> result = Optional.ofNullable(carSetups.get(id));
+        log.debug("getCarSetupById[0]: id={}, found={}", id, result.isPresent());
+        return result;
+    }
+
+    /**
+     * Returns all saved car setup versions.
+     *
+     * @return immutable setup list
+     */
+    public List<CarSetup> getAllCarSetups() {
+        log.debug("getAllCarSetups[0]: returning {} setups", carSetups.size());
+        return List.copyOf(carSetups.values());
+    }
+
+    /**
+     * Updates an existing car setup version.
+     *
+     * @param setupId     setup identifier
+     * @param updatedData new setup data
+     * @return updated setup
+     */
+    public CarSetup updateCarSetup(long setupId, CarSetup updatedData) {
+        log.debug("updateCarSetup[0]: setupId={}", setupId);
+        try {
+            CarSetup existing = requireCarSetup(setupId);
+            if (updatedData == null) {
+                throw new ValidationException("Updated car setup must not be null");
+            }
+            Car car = requireCar(existing.getCarId());
+            if (car.getStatus() == CarStatus.DECOMMISSIONED) {
+                throw new ValidationException("Cannot configure decommissioned car id=" + car.getId());
+            }
+            Long engineerId = updatedData.getEngineerId() == null
+                    ? existing.getEngineerId() : updatedData.getEngineerId();
+            if (engineerId != null) {
+                TeamMember member = requireMember(engineerId);
+                if (!(member instanceof Engineer engineer)) {
+                    throw new ValidationException("Member id=" + engineerId + " is not an engineer");
+                }
+                if (!engineer.isActive()) {
+                    throw new ValidationException("Engineer id=" + engineerId + " is not active");
+                }
+                if (car.getTeamId() == null || !Objects.equals(car.getTeamId(), engineer.getTeamId())) {
+                    throw new ValidationException("Engineer and car must belong to the same team");
+                }
+            }
+            validateCarSetup(updatedData);
+            updatedData.setId(existing.getId());
+            updatedData.setCarId(existing.getCarId());
+            updatedData.setEngineerId(engineerId);
+            if (updatedData.getCreatedAt() == null) {
+                updatedData.setCreatedAt(existing.getCreatedAt());
+            }
+            if (updatedData.getVersionTag() == null || updatedData.getVersionTag().isBlank()) {
+                updatedData.setVersionTag(existing.getVersionTag());
+            }
+            carSetups.put(setupId, updatedData);
+            persist("updateCarSetup[db]", () -> database.getCarSetupProvider().saveRecord(updatedData));
+            log.info("updateCarSetup[1]: setup id={} updated", setupId);
+            recordHistory("updateCarSetup", updatedData);
+            return updatedData;
+        } catch (RuntimeException ex) {
+            recordHistory("updateCarSetup", updatedData, HistoryStatus.FAULT);
+            throw logAndRethrow("updateCarSetup[err]", ex);
+        }
+    }
+
+    /**
+     * Deletes a car setup version.
+     *
+     * @param setupId setup identifier
+     * @return {@code true} when the setup was deleted
+     */
+    public boolean deleteCarSetup(long setupId) {
+        log.debug("deleteCarSetup[0]: setupId={}", setupId);
+        CarSetup target = carSetups.get(setupId);
+        try {
+            CarSetup existing = requireCarSetup(setupId);
+            carSetups.remove(setupId);
+            persist("deleteCarSetup[db]", () -> database.getCarSetupProvider().deleteRecord(setupId));
+            log.info("deleteCarSetup[1]: setup id={} deleted", setupId);
+            recordHistory("deleteCarSetup", existing);
+            return true;
+        } catch (RuntimeException ex) {
+            recordHistory("deleteCarSetup", target, HistoryStatus.FAULT);
+            throw logAndRethrow("deleteCarSetup[err]", ex);
+        }
+    }
+
     // ---------------------------------------------------------------------
     // Races and entries
     // ---------------------------------------------------------------------
@@ -648,6 +946,81 @@ public class AutosportService {
     public List<Race> getAllRaces() {
         log.debug("getAllRaces[0]: returning {} races", races.size());
         return List.copyOf(races.values());
+    }
+
+    /**
+     * Updates an existing championship round.
+     *
+     * @param raceId      race identifier
+     * @param updatedData new race data
+     * @return updated race
+     */
+    public Race updateRace(long raceId, Race updatedData) {
+        log.debug("updateRace[0]: raceId={}", raceId);
+        try {
+            Race existing = requireRace(raceId);
+            if (updatedData == null) {
+                throw new ValidationException("Updated race must not be null");
+            }
+            validateRace(updatedData);
+            boolean roundExists = races.values().stream()
+                    .filter(race -> !Objects.equals(race.getId(), raceId))
+                    .anyMatch(race -> race.getChampionshipName().equalsIgnoreCase(updatedData.getChampionshipName())
+                            && race.getRoundNumber() == updatedData.getRoundNumber());
+            if (roundExists) {
+                throw new ValidationException("Championship round already exists: "
+                        + updatedData.getChampionshipName() + " round " + updatedData.getRoundNumber());
+            }
+            updatedData.setId(existing.getId());
+            races.put(raceId, updatedData);
+            persist("updateRace[db]", () -> database.getRaceProvider().saveRecord(updatedData));
+            log.info("updateRace[1]: race id={} updated", raceId);
+            recordHistory("updateRace", updatedData);
+            return updatedData;
+        } catch (RuntimeException ex) {
+            recordHistory("updateRace", updatedData, HistoryStatus.FAULT);
+            throw logAndRethrow("updateRace[err]", ex);
+        }
+    }
+
+    /**
+     * Deletes a race together with its entries; transports and tire usages referencing
+     * deleted entries are detached.
+     *
+     * @param raceId race identifier
+     * @return {@code true} when the race was deleted
+     */
+    public boolean deleteRace(long raceId) {
+        log.debug("deleteRace[0]: raceId={}", raceId);
+        Race target = races.get(raceId);
+        try {
+            Race existing = requireRace(raceId);
+            List<RaceEntry> raceEntriesToDelete = raceEntries.values().stream()
+                    .filter(entry -> Objects.equals(entry.getRaceId(), raceId))
+                    .collect(Collectors.toList());
+            for (RaceEntry entry : raceEntriesToDelete) {
+                reverseRaceEntryStats(entry);
+                raceEntries.remove(entry.getId());
+                tireUsageRecords.values().forEach(usage -> {
+                    if (Objects.equals(usage.getRaceEntryId(), entry.getId())) {
+                        usage.setRaceEntryId(null);
+                    }
+                });
+            }
+            logisticsTransports.values().forEach(transport -> {
+                if (Objects.equals(transport.getRaceId(), raceId)) {
+                    transport.setRaceId(null);
+                }
+            });
+            races.remove(raceId);
+            persist("deleteRace[db]", () -> database.getRaceProvider().deleteRecord(raceId));
+            log.info("deleteRace[1]: race id={} deleted", raceId);
+            recordHistory("deleteRace", existing);
+            return true;
+        } catch (RuntimeException ex) {
+            recordHistory("deleteRace", target, HistoryStatus.FAULT);
+            throw logAndRethrow("deleteRace[err]", ex);
+        }
     }
 
     /**
@@ -790,6 +1163,86 @@ public class AutosportService {
         Optional<RaceEntry> result = Optional.ofNullable(raceEntries.get(entryId));
         log.debug("getRaceEntryById[0]: id={}, found={}", entryId, result.isPresent());
         return result;
+    }
+
+    /**
+     * Returns all race entries ordered by race and grid position.
+     *
+     * @return immutable list of race entries
+     */
+    public List<RaceEntry> getAllRaceEntries() {
+        log.debug("getAllRaceEntries[0]: returning {} entries", raceEntries.size());
+        return raceEntries.values().stream()
+                .sorted(Comparator.comparing(RaceEntry::getRaceId)
+                        .thenComparing(RaceEntry::getGridPosition)
+                        .thenComparing(RaceEntry::getId))
+                .collect(Collectors.toUnmodifiableList());
+    }
+
+    /**
+     * Updates technical entry details (grid position, best lap time and pit stops count).
+     *
+     * @param entryId       race entry identifier
+     * @param gridPosition  new grid position (1-based)
+     * @param bestLapTime   best lap time
+     * @param pitStopsCount number of pit stops
+     * @return updated race entry
+     */
+    public RaceEntry updateRaceEntry(long entryId, int gridPosition, String bestLapTime, int pitStopsCount) {
+        log.debug("updateRaceEntry[0]: entryId={}", entryId);
+        RaceEntry entry = raceEntries.get(entryId);
+        try {
+            if (entry == null) {
+                throw new EntityNotFoundException("Race entry not found: id=" + entryId);
+            }
+            if (gridPosition <= 0) {
+                throw new ValidationException("Grid position must be positive");
+            }
+            if (pitStopsCount < 0) {
+                throw new ValidationException("Pit stops count must not be negative");
+            }
+            entry.setGridPosition(gridPosition);
+            entry.setBestLapTime(bestLapTime == null || bestLapTime.isBlank() ? null : bestLapTime.trim());
+            entry.setPitStopsCount(pitStopsCount);
+            persist("updateRaceEntry[db]", () -> database.getRaceEntryProvider().saveRecord(entry));
+            log.info("updateRaceEntry[1]: entry id={} updated", entryId);
+            recordHistory("updateRaceEntry", entry);
+            return entry;
+        } catch (RuntimeException ex) {
+            recordHistory("updateRaceEntry", entry, HistoryStatus.FAULT);
+            throw logAndRethrow("updateRaceEntry[err]", ex);
+        }
+    }
+
+    /**
+     * Deletes a race entry; driver statistics are recalculated and tire usages are detached.
+     *
+     * @param entryId race entry identifier
+     * @return {@code true} when the entry was deleted
+     */
+    public boolean deleteRaceEntry(long entryId) {
+        log.debug("deleteRaceEntry[0]: entryId={}", entryId);
+        RaceEntry target = raceEntries.get(entryId);
+        try {
+            RaceEntry existing = raceEntries.get(entryId);
+            if (existing == null) {
+                throw new EntityNotFoundException("Race entry not found: id=" + entryId);
+            }
+            reverseRaceEntryStats(existing);
+            tireUsageRecords.values().forEach(usage -> {
+                if (Objects.equals(usage.getRaceEntryId(), entryId)) {
+                    usage.setRaceEntryId(null);
+                }
+            });
+            raceEntries.remove(entryId);
+            persist("deleteRaceEntry[db]", () -> database.getRaceEntryProvider().deleteRecord(entryId));
+            log.info("deleteRaceEntry[1]: entry id={} deleted", entryId);
+            recordHistory("deleteRaceEntry", existing);
+            return true;
+        } catch (RuntimeException ex) {
+            recordHistory("deleteRaceEntry", target, HistoryStatus.FAULT);
+            throw logAndRethrow("deleteRaceEntry[err]", ex);
+        }
     }
 
     /**
@@ -1069,6 +1522,71 @@ public class AutosportService {
         return result;
     }
 
+    /**
+     * Updates a planned maintenance record before it is performed.
+     *
+     * @param recordId        maintenance record identifier
+     * @param maintenanceType new maintenance type
+     * @param scheduledDate   new scheduled date
+     * @param workDescription new work description
+     * @return updated maintenance record
+     */
+    public MaintenanceRecord updateMaintenanceRecord(long recordId, String maintenanceType,
+                                                     LocalDate scheduledDate, String workDescription) {
+        log.debug("updateMaintenanceRecord[0]: recordId={}", recordId);
+        MaintenanceRecord record = maintenanceRecords.get(recordId);
+        try {
+            if (record == null) {
+                throw new EntityNotFoundException("Maintenance record not found: id=" + recordId);
+            }
+            if (record.getStatus() == MaintenanceStatus.COMPLETED
+                    || record.getStatus() == MaintenanceStatus.CANCELLED) {
+                throw new ValidationException("Maintenance record id=" + recordId
+                        + " cannot be updated in status " + record.getStatus());
+            }
+            requireText(maintenanceType, "maintenanceType");
+            if (scheduledDate == null) {
+                throw new ValidationException("Scheduled maintenance date must not be null");
+            }
+            record.setMaintenanceType(maintenanceType.trim());
+            record.setScheduledDate(scheduledDate);
+            record.setWorkDescription(workDescription);
+            persist("updateMaintenanceRecord[db]",
+                    () -> database.getMaintenanceRecordProvider().saveRecord(record));
+            log.info("updateMaintenanceRecord[1]: maintenance id={} updated", recordId);
+            recordHistory("updateMaintenanceRecord", record);
+            return record;
+        } catch (RuntimeException ex) {
+            recordHistory("updateMaintenanceRecord", record, HistoryStatus.FAULT);
+            throw logAndRethrow("updateMaintenanceRecord[err]", ex);
+        }
+    }
+
+    /**
+     * Deletes a maintenance record.
+     *
+     * @param recordId maintenance record identifier
+     * @return {@code true} when the record was deleted
+     */
+    public boolean deleteMaintenanceRecord(long recordId) {
+        log.debug("deleteMaintenanceRecord[0]: recordId={}", recordId);
+        MaintenanceRecord target = maintenanceRecords.get(recordId);
+        try {
+            if (target == null) {
+                throw new EntityNotFoundException("Maintenance record not found: id=" + recordId);
+            }
+            maintenanceRecords.remove(recordId);
+            persist("deleteMaintenanceRecord[db]",
+                    () -> database.getMaintenanceRecordProvider().deleteRecord(recordId));
+            log.info("deleteMaintenanceRecord[1]: maintenance id={} deleted", recordId);
+            recordHistory("deleteMaintenanceRecord", target);
+            return true;
+        } catch (RuntimeException ex) {
+            recordHistory("deleteMaintenanceRecord", target, HistoryStatus.FAULT);
+            throw logAndRethrow("deleteMaintenanceRecord[err]", ex);
+        }
+    }
+
     // ---------------------------------------------------------------------
     // Finance
     // ---------------------------------------------------------------------
@@ -1160,6 +1678,121 @@ public class AutosportService {
         } catch (RuntimeException ex) {
             throw logAndRethrow("getTransactionsByTeam[err]", ex);
         }
+    }
+
+    /**
+     * Returns all financial transactions.
+     *
+     * @return immutable transaction list
+     */
+    public List<FinancialTransaction> getAllFinancialTransactions() {
+        log.debug("getAllFinancialTransactions[0]: returning {} transactions", financialTransactions.size());
+        return List.copyOf(financialTransactions.values());
+    }
+
+    /**
+     * Finds a financial transaction by identifier.
+     *
+     * @param id transaction identifier
+     * @return optional transaction
+     */
+    public Optional<FinancialTransaction> getFinancialTransactionById(long id) {
+        Optional<FinancialTransaction> result = Optional.ofNullable(financialTransactions.get(id));
+        log.debug("getFinancialTransactionById[0]: id={}, found={}", id, result.isPresent());
+        return result;
+    }
+
+    /**
+     * Updates a financial transaction and recalculates the owning team balance.
+     *
+     * @param transactionId transaction identifier
+     * @param updatedData   new transaction data
+     * @return updated transaction
+     */
+    public FinancialTransaction updateFinancialTransaction(long transactionId,
+                                                           FinancialTransaction updatedData) {
+        log.debug("updateFinancialTransaction[0]: transactionId={}", transactionId);
+        try {
+            FinancialTransaction existing = financialTransactions.get(transactionId);
+            if (existing == null) {
+                throw new EntityNotFoundException("Financial transaction not found: id=" + transactionId);
+            }
+            if (updatedData == null) {
+                throw new ValidationException("Updated financial transaction must not be null");
+            }
+            Team team = requireTeam(existing.getTeamId());
+            if (updatedData.getTransactionDate() == null) {
+                throw new ValidationException("Transaction date must not be null");
+            }
+            if (updatedData.getType() == null) {
+                throw new ValidationException("Transaction type must not be null");
+            }
+            if (updatedData.getCategory() == null) {
+                throw new ValidationException("Transaction category must not be null");
+            }
+            if (updatedData.getAmount() <= 0) {
+                throw new ValidationException("Transaction amount must be positive");
+            }
+            if (updatedData.getSupplyOrderId() != null
+                    && !supplyOrders.containsKey(updatedData.getSupplyOrderId())) {
+                throw new EntityNotFoundException("Supply order not found: id="
+                        + updatedData.getSupplyOrderId());
+            }
+            updatedData.setId(existing.getId());
+            updatedData.setTeamId(existing.getTeamId());
+            if (updatedData.getCurrency() == null || updatedData.getCurrency().isBlank()) {
+                updatedData.setCurrency(team.getBaseCurrency());
+            }
+            financialTransactions.put(transactionId, updatedData);
+            team.setCurrentBalance(team.getCurrentBalance()
+                    - signedAmount(existing) + signedAmount(updatedData));
+            persist("updateFinancialTransaction[db]",
+                    () -> database.getFinancialTransactionProvider().saveRecord(updatedData));
+            persist("updateFinancialTransaction[db-team]",
+                    () -> database.getTeamProvider().saveRecord(team));
+            log.info("updateFinancialTransaction[1]: transaction id={} updated; team balance={}",
+                    transactionId, team.getCurrentBalance());
+            recordHistory("updateFinancialTransaction", updatedData);
+            return updatedData;
+        } catch (RuntimeException ex) {
+            recordHistory("updateFinancialTransaction", updatedData, HistoryStatus.FAULT);
+            throw logAndRethrow("updateFinancialTransaction[err]", ex);
+        }
+    }
+
+    /**
+     * Deletes a financial transaction and reverses its effect on the team balance.
+     *
+     * @param transactionId transaction identifier
+     * @return {@code true} when the transaction was deleted
+     */
+    public boolean deleteFinancialTransaction(long transactionId) {
+        log.debug("deleteFinancialTransaction[0]: transactionId={}", transactionId);
+        FinancialTransaction target = financialTransactions.get(transactionId);
+        try {
+            if (target == null) {
+                throw new EntityNotFoundException("Financial transaction not found: id=" + transactionId);
+            }
+            Team team = requireTeam(target.getTeamId());
+            financialTransactions.remove(transactionId);
+            team.setCurrentBalance(team.getCurrentBalance() - signedAmount(target));
+            persist("deleteFinancialTransaction[db]",
+                    () -> database.getFinancialTransactionProvider().deleteRecord(transactionId));
+            persist("deleteFinancialTransaction[db-team]",
+                    () -> database.getTeamProvider().saveRecord(team));
+            log.info("deleteFinancialTransaction[1]: transaction id={} deleted; team balance={}",
+                    transactionId, team.getCurrentBalance());
+            recordHistory("deleteFinancialTransaction", target);
+            return true;
+        } catch (RuntimeException ex) {
+            recordHistory("deleteFinancialTransaction", target, HistoryStatus.FAULT);
+            throw logAndRethrow("deleteFinancialTransaction[err]", ex);
+        }
+    }
+
+    private double signedAmount(FinancialTransaction transaction) {
+        return transaction.getType() == TransactionType.INCOME
+                ? transaction.getAmount() : -transaction.getAmount();
     }
 
     // ---------------------------------------------------------------------
@@ -1281,6 +1914,102 @@ public class AutosportService {
     }
 
     /**
+     * Updates an existing supply order while preserving its team and supplier.
+     *
+     * @param orderId     supply order identifier
+     * @param updatedData new order data
+     * @return updated supply order
+     */
+    public SupplyOrder updateSupplyOrder(long orderId, SupplyOrder updatedData) {
+        log.debug("updateSupplyOrder[0]: orderId={}", orderId);
+        try {
+            SupplyOrder existing = supplyOrders.get(orderId);
+            if (existing == null) {
+                throw new EntityNotFoundException("Supply order not found: id=" + orderId);
+            }
+            if (updatedData == null) {
+                throw new ValidationException("Updated supply order must not be null");
+            }
+            requireText(updatedData.getOrderNumber(), "orderNumber");
+            if (updatedData.getCategory() == null) {
+                throw new ValidationException("Supply order category must not be null");
+            }
+            if (updatedData.getOrderDate() == null) {
+                throw new ValidationException("Order date must not be null");
+            }
+            if (updatedData.getExpectedDeliveryDate() == null
+                    || updatedData.getExpectedDeliveryDate().isBefore(updatedData.getOrderDate())) {
+                throw new ValidationException("Expected delivery date must not be earlier than order date");
+            }
+            if (updatedData.getActualDeliveryDate() != null
+                    && updatedData.getActualDeliveryDate().isBefore(updatedData.getOrderDate())) {
+                throw new ValidationException("Actual delivery date must not be earlier than order date");
+            }
+            if (updatedData.getQuantity() <= 0) {
+                throw new ValidationException("Order quantity must be positive");
+            }
+            if (updatedData.getUnitPrice() < 0) {
+                throw new ValidationException("Order unit price must not be negative");
+            }
+            boolean orderNumberExists = supplyOrders.values().stream()
+                    .filter(order -> !Objects.equals(order.getId(), orderId))
+                    .anyMatch(order -> order.getOrderNumber().equalsIgnoreCase(updatedData.getOrderNumber()));
+            if (orderNumberExists) {
+                throw new ValidationException("Supply order number already exists: "
+                        + updatedData.getOrderNumber());
+            }
+            updatedData.setId(existing.getId());
+            updatedData.setTeamId(existing.getTeamId());
+            updatedData.setSupplierId(existing.getSupplierId());
+            if (updatedData.getStatus() == null) {
+                updatedData.setStatus(existing.getStatus());
+            }
+            supplyOrders.put(orderId, updatedData);
+            persist("updateSupplyOrder[db]", () -> database.getSupplyOrderProvider().saveRecord(updatedData));
+            log.info("updateSupplyOrder[1]: supply order id={} updated", orderId);
+            recordHistory("updateSupplyOrder", updatedData);
+            return updatedData;
+        } catch (RuntimeException ex) {
+            recordHistory("updateSupplyOrder", updatedData, HistoryStatus.FAULT);
+            throw logAndRethrow("updateSupplyOrder[err]", ex);
+        }
+    }
+
+    /**
+     * Deletes a supply order and detaches transactions and tire sets referencing it.
+     *
+     * @param orderId supply order identifier
+     * @return {@code true} when the order was deleted
+     */
+    public boolean deleteSupplyOrder(long orderId) {
+        log.debug("deleteSupplyOrder[0]: orderId={}", orderId);
+        SupplyOrder target = supplyOrders.get(orderId);
+        try {
+            if (target == null) {
+                throw new EntityNotFoundException("Supply order not found: id=" + orderId);
+            }
+            financialTransactions.values().forEach(transaction -> {
+                if (Objects.equals(transaction.getSupplyOrderId(), orderId)) {
+                    transaction.setSupplyOrderId(null);
+                }
+            });
+            tireSets.values().forEach(tireSet -> {
+                if (Objects.equals(tireSet.getSupplyOrderId(), orderId)) {
+                    tireSet.setSupplyOrderId(null);
+                }
+            });
+            supplyOrders.remove(orderId);
+            persist("deleteSupplyOrder[db]", () -> database.getSupplyOrderProvider().deleteRecord(orderId));
+            log.info("deleteSupplyOrder[1]: supply order id={} deleted", orderId);
+            recordHistory("deleteSupplyOrder", target);
+            return true;
+        } catch (RuntimeException ex) {
+            recordHistory("deleteSupplyOrder", target, HistoryStatus.FAULT);
+            throw logAndRethrow("deleteSupplyOrder[err]", ex);
+        }
+    }
+
+    /**
      * Returns all suppliers.
      *
      * @return immutable list of suppliers
@@ -1288,6 +2017,92 @@ public class AutosportService {
     public List<Supplier> getAllSuppliers() {
         log.debug("getAllSuppliers[0]: returning {} suppliers", suppliers.size());
         return List.copyOf(suppliers.values());
+    }
+
+    /**
+     * Finds a supplier by identifier.
+     *
+     * @param id supplier identifier
+     * @return optional supplier
+     */
+    public Optional<Supplier> getSupplierById(long id) {
+        Optional<Supplier> result = Optional.ofNullable(suppliers.get(id));
+        log.debug("getSupplierById[0]: id={}, found={}", id, result.isPresent());
+        return result;
+    }
+
+    /**
+     * Updates an existing supplier.
+     *
+     * @param supplierId  supplier identifier
+     * @param updatedData new supplier data
+     * @return updated supplier
+     */
+    public Supplier updateSupplier(long supplierId, Supplier updatedData) {
+        log.debug("updateSupplier[0]: supplierId={}", supplierId);
+        try {
+            Supplier existing = suppliers.get(supplierId);
+            if (existing == null) {
+                throw new EntityNotFoundException("Supplier not found: id=" + supplierId);
+            }
+            if (updatedData == null) {
+                throw new ValidationException("Updated supplier must not be null");
+            }
+            requireText(updatedData.getCompanyName(), "companyName");
+            if (updatedData.getSupplyCategory() == null) {
+                throw new ValidationException("Supplier supply category must not be null");
+            }
+            updatedData.setId(existing.getId());
+            suppliers.put(supplierId, updatedData);
+            persist("updateSupplier[db]", () -> database.getSupplierProvider().saveRecord(updatedData));
+            log.info("updateSupplier[1]: supplier id={} updated", supplierId);
+            recordHistory("updateSupplier", updatedData);
+            return updatedData;
+        } catch (RuntimeException ex) {
+            recordHistory("updateSupplier", updatedData, HistoryStatus.FAULT);
+            throw logAndRethrow("updateSupplier[err]", ex);
+        }
+    }
+
+    /**
+     * Deletes a supplier and cascades deletion of its supply orders, detaching
+     * transactions and tire sets that referenced those orders.
+     *
+     * @param supplierId supplier identifier
+     * @return {@code true} when the supplier was deleted
+     */
+    public boolean deleteSupplier(long supplierId) {
+        log.debug("deleteSupplier[0]: supplierId={}", supplierId);
+        Supplier target = suppliers.get(supplierId);
+        try {
+            Supplier existing = suppliers.get(supplierId);
+            if (existing == null) {
+                throw new EntityNotFoundException("Supplier not found: id=" + supplierId);
+            }
+            Set<Long> orderIds = supplyOrders.values().stream()
+                    .filter(order -> Objects.equals(order.getSupplierId(), supplierId))
+                    .map(SupplyOrder::getId)
+                    .collect(Collectors.toSet());
+            financialTransactions.values().forEach(transaction -> {
+                if (orderIds.contains(transaction.getSupplyOrderId())) {
+                    transaction.setSupplyOrderId(null);
+                }
+            });
+            tireSets.values().forEach(tireSet -> {
+                if (orderIds.contains(tireSet.getSupplyOrderId())) {
+                    tireSet.setSupplyOrderId(null);
+                }
+            });
+            supplyOrders.keySet().removeAll(orderIds);
+            suppliers.remove(supplierId);
+            persist("deleteSupplier[db]", () -> database.getSupplierProvider().deleteRecord(supplierId));
+            log.info("deleteSupplier[1]: supplier id={} deleted", supplierId);
+            recordHistory("deleteSupplier", existing);
+            return true;
+        } catch (RuntimeException ex) {
+            recordHistory("deleteSupplier", target, HistoryStatus.FAULT);
+            throw logAndRethrow("deleteSupplier[err]", ex);
+        }
     }
 
     /**
@@ -1350,6 +2165,93 @@ public class AutosportService {
     public List<LogisticsTransport> getAllLogisticsTransports() {
         log.debug("getAllLogisticsTransports[0]: returning {} transports", logisticsTransports.size());
         return List.copyOf(logisticsTransports.values());
+    }
+
+    /**
+     * Finds a logistics transport by identifier.
+     *
+     * @param id transport identifier
+     * @return optional transport
+     */
+    public Optional<LogisticsTransport> getLogisticsTransportById(long id) {
+        Optional<LogisticsTransport> result = Optional.ofNullable(logisticsTransports.get(id));
+        log.debug("getLogisticsTransportById[0]: id={}, found={}", id, result.isPresent());
+        return result;
+    }
+
+    /**
+     * Updates an existing logistics transport while preserving its team and race links.
+     *
+     * @param transportId transport identifier
+     * @param updatedData new transport data
+     * @return updated transport
+     */
+    public LogisticsTransport updateLogisticsTransport(long transportId, LogisticsTransport updatedData) {
+        log.debug("updateLogisticsTransport[0]: transportId={}", transportId);
+        try {
+            LogisticsTransport existing = logisticsTransports.get(transportId);
+            if (existing == null) {
+                throw new EntityNotFoundException("Logistics transport not found: id=" + transportId);
+            }
+            if (updatedData == null) {
+                throw new ValidationException("Updated logistics transport must not be null");
+            }
+            if (updatedData.getTransportType() == null) {
+                throw new ValidationException("Transport type must not be null");
+            }
+            requireText(updatedData.getDepartureLocation(), "departureLocation");
+            requireText(updatedData.getDestinationLocation(), "destinationLocation");
+            if (updatedData.getDepartureDate() == null) {
+                throw new ValidationException("Departure date must not be null");
+            }
+            if (updatedData.getArrivalDate() != null
+                    && updatedData.getArrivalDate().isBefore(updatedData.getDepartureDate())) {
+                throw new ValidationException("Arrival date must not be earlier than departure date");
+            }
+            if (updatedData.getPassengersCount() < 0) {
+                throw new ValidationException("Passengers count must not be negative");
+            }
+            updatedData.setId(existing.getId());
+            updatedData.setTeamId(existing.getTeamId());
+            updatedData.setRaceId(existing.getRaceId());
+            if (updatedData.getStatus() == null) {
+                updatedData.setStatus(existing.getStatus());
+            }
+            logisticsTransports.put(transportId, updatedData);
+            persist("updateLogisticsTransport[db]",
+                    () -> database.getLogisticsTransportProvider().saveRecord(updatedData));
+            log.info("updateLogisticsTransport[1]: transport id={} updated", transportId);
+            recordHistory("updateLogisticsTransport", updatedData);
+            return updatedData;
+        } catch (RuntimeException ex) {
+            recordHistory("updateLogisticsTransport", updatedData, HistoryStatus.FAULT);
+            throw logAndRethrow("updateLogisticsTransport[err]", ex);
+        }
+    }
+
+    /**
+     * Deletes a logistics transport.
+     *
+     * @param transportId transport identifier
+     * @return {@code true} when the transport was deleted
+     */
+    public boolean deleteLogisticsTransport(long transportId) {
+        log.debug("deleteLogisticsTransport[0]: transportId={}", transportId);
+        LogisticsTransport target = logisticsTransports.get(transportId);
+        try {
+            if (target == null) {
+                throw new EntityNotFoundException("Logistics transport not found: id=" + transportId);
+            }
+            logisticsTransports.remove(transportId);
+            persist("deleteLogisticsTransport[db]",
+                    () -> database.getLogisticsTransportProvider().deleteRecord(transportId));
+            log.info("deleteLogisticsTransport[1]: transport id={} deleted", transportId);
+            recordHistory("deleteLogisticsTransport", target);
+            return true;
+        } catch (RuntimeException ex) {
+            recordHistory("deleteLogisticsTransport", target, HistoryStatus.FAULT);
+            throw logAndRethrow("deleteLogisticsTransport[err]", ex);
+        }
     }
 
     // ---------------------------------------------------------------------
@@ -1470,6 +2372,91 @@ public class AutosportService {
     }
 
     /**
+     * Updates an existing tire set while preserving its supply order link.
+     *
+     * @param tireSetId   tire set identifier
+     * @param updatedData new tire set data
+     * @return updated tire set
+     */
+    public TireSet updateTireSet(long tireSetId, TireSet updatedData) {
+        log.debug("updateTireSet[0]: tireSetId={}", tireSetId);
+        try {
+            TireSet existing = requireTireSet(tireSetId);
+            if (updatedData == null) {
+                throw new ValidationException("Updated tire set must not be null");
+            }
+            requireText(updatedData.getSetCode(), "setCode");
+            if (updatedData.getCompound() == null) {
+                throw new ValidationException("Tire compound must not be null");
+            }
+            if (updatedData.getReceivedDate() == null) {
+                throw new ValidationException("Tire set received date must not be null");
+            }
+            if (updatedData.getWearPercent() < 0 || updatedData.getWearPercent() > 100) {
+                throw new ValidationException("Tire wear percent must be between 0 and 100");
+            }
+            if (updatedData.getTreadDepthMm() < 0) {
+                throw new ValidationException("Tread depth must not be negative");
+            }
+            if (updatedData.getHeatCyclesCount() < 0) {
+                throw new ValidationException("Heat cycles count must not be negative");
+            }
+            if (updatedData.getTotalMileageKm() < 0) {
+                throw new ValidationException("Tire mileage must not be negative");
+            }
+            boolean codeExists = tireSets.values().stream()
+                    .filter(tireSet -> !Objects.equals(tireSet.getId(), tireSetId))
+                    .anyMatch(tireSet -> tireSet.getSetCode().equalsIgnoreCase(updatedData.getSetCode()));
+            if (codeExists) {
+                throw new ValidationException("Tire set code already exists: " + updatedData.getSetCode());
+            }
+            if (updatedData.getCarId() != null) {
+                requireCar(updatedData.getCarId());
+            }
+            updatedData.setId(existing.getId());
+            updatedData.setSupplyOrderId(existing.getSupplyOrderId());
+            if (updatedData.getStatus() == null) {
+                updatedData.setStatus(existing.getStatus());
+            }
+            if (updatedData.getMaintenanceRecordIds() == null) {
+                updatedData.setMaintenanceRecordIds(new ArrayList<>(existing.getMaintenanceRecordIds()));
+            }
+            tireSets.put(tireSetId, updatedData);
+            persist("updateTireSet[db]", () -> database.getTireSetProvider().saveRecord(updatedData));
+            log.info("updateTireSet[1]: tire set id={} updated", tireSetId);
+            recordHistory("updateTireSet", updatedData);
+            return updatedData;
+        } catch (RuntimeException ex) {
+            recordHistory("updateTireSet", updatedData, HistoryStatus.FAULT);
+            throw logAndRethrow("updateTireSet[err]", ex);
+        }
+    }
+
+    /**
+     * Deletes a tire set together with its usage records.
+     *
+     * @param tireSetId tire set identifier
+     * @return {@code true} when the tire set was deleted
+     */
+    public boolean deleteTireSet(long tireSetId) {
+        log.debug("deleteTireSet[0]: tireSetId={}", tireSetId);
+        TireSet target = tireSets.get(tireSetId);
+        try {
+            TireSet existing = requireTireSet(tireSetId);
+            tireUsageRecords.entrySet().removeIf(
+                    entry -> Objects.equals(entry.getValue().getTireSetId(), tireSetId));
+            tireSets.remove(tireSetId);
+            persist("deleteTireSet[db]", () -> database.getTireSetProvider().deleteRecord(tireSetId));
+            log.info("deleteTireSet[1]: tire set id={} deleted", tireSetId);
+            recordHistory("deleteTireSet", existing);
+            return true;
+        } catch (RuntimeException ex) {
+            recordHistory("deleteTireSet", target, HistoryStatus.FAULT);
+            throw logAndRethrow("deleteTireSet[err]", ex);
+        }
+    }
+
+    /**
      * Records tire usage for a stint and updates tire wear, heat cycles and mileage.
      *
      * @param tireSetId  tire set identifier
@@ -1565,6 +2552,152 @@ public class AutosportService {
             return Collections.unmodifiableList(result);
         } catch (RuntimeException ex) {
             throw logAndRethrow("getTireUsages[err]", ex);
+        }
+    }
+
+    /**
+     * Returns all tire usage records.
+     *
+     * @return immutable usage list
+     */
+    public List<TireUsageRecord> getAllTireUsages() {
+        log.debug("getAllTireUsages[0]: returning {} records", tireUsageRecords.size());
+        return List.copyOf(tireUsageRecords.values());
+    }
+
+    /**
+     * Finds a tire usage record by identifier.
+     *
+     * @param id usage record identifier
+     * @return optional usage record
+     */
+    public Optional<TireUsageRecord> getTireUsageById(long id) {
+        Optional<TireUsageRecord> result = Optional.ofNullable(tireUsageRecords.get(id));
+        log.debug("getTireUsageById[0]: id={}, found={}", id, result.isPresent());
+        return result;
+    }
+
+    /**
+     * Updates a tire usage record and recalculates aggregate tire set metrics.
+     *
+     * @param usageId     usage record identifier
+     * @param updatedData new usage data
+     * @return updated usage record
+     */
+    public TireUsageRecord updateTireUsage(long usageId, TireUsageRecord updatedData) {
+        log.debug("updateTireUsage[0]: usageId={}", usageId);
+        try {
+            TireUsageRecord existing = tireUsageRecords.get(usageId);
+            if (existing == null) {
+                throw new EntityNotFoundException("Tire usage record not found: id=" + usageId);
+            }
+            if (updatedData == null) {
+                throw new ValidationException("Updated tire usage record must not be null");
+            }
+            TireSet tireSet = requireTireSet(existing.getTireSetId());
+            if (updatedData.getSessionType() == null) {
+                throw new ValidationException("Session type must not be null");
+            }
+            if (updatedData.getUsageDate() == null) {
+                throw new ValidationException("Usage date must not be null");
+            }
+            if (updatedData.getStintOrder() <= 0) {
+                throw new ValidationException("Stint order must be positive");
+            }
+            if (updatedData.getLapsCompleted() < 0 || updatedData.getDistanceKm() < 0) {
+                throw new ValidationException("Laps and distance must not be negative");
+            }
+            if (updatedData.getWearBeforePercent() < 0 || updatedData.getWearBeforePercent() > 100
+                    || updatedData.getWearAfterPercent() < 0 || updatedData.getWearAfterPercent() > 100) {
+                throw new ValidationException("Tire wear percent must be between 0 and 100");
+            }
+            if (updatedData.getWearAfterPercent() < updatedData.getWearBeforePercent()) {
+                throw new ValidationException("Tire wear after stint cannot be less than before stint");
+            }
+            if (updatedData.getHeatCyclesAdded() < 0) {
+                throw new ValidationException("Heat cycles added must not be negative");
+            }
+            final Long raceEntryId = updatedData.getRaceEntryId() == null
+                    ? existing.getRaceEntryId() : updatedData.getRaceEntryId();
+            if (raceEntryId != null) {
+                if (!raceEntries.containsKey(raceEntryId)) {
+                    throw new EntityNotFoundException("Race entry not found: id=" + raceEntryId);
+                }
+                boolean stintExists = tireUsageRecords.values().stream()
+                        .filter(usage -> !Objects.equals(usage.getId(), usageId))
+                        .anyMatch(usage -> Objects.equals(usage.getRaceEntryId(), raceEntryId)
+                                && usage.getStintOrder() == updatedData.getStintOrder());
+                if (stintExists) {
+                    throw new ValidationException("Stint " + updatedData.getStintOrder()
+                            + " for race entry id=" + raceEntryId + " is already recorded");
+                }
+            }
+            updatedData.setId(existing.getId());
+            updatedData.setTireSetId(existing.getTireSetId());
+            updatedData.setRaceEntryId(raceEntryId);
+            tireUsageRecords.put(usageId, updatedData);
+            recalculateTireSet(tireSet);
+            persist("updateTireUsage[db]", () -> database.getTireUsageRecordProvider().saveRecord(updatedData));
+            persist("updateTireUsage[db-tire]", () -> database.getTireSetProvider().saveRecord(tireSet));
+            log.info("updateTireUsage[1]: usage id={} updated; tire set id={} wear={}%",
+                    usageId, tireSet.getId(), tireSet.getWearPercent());
+            recordHistory("updateTireUsage", updatedData);
+            return updatedData;
+        } catch (RuntimeException ex) {
+            recordHistory("updateTireUsage", updatedData, HistoryStatus.FAULT);
+            throw logAndRethrow("updateTireUsage[err]", ex);
+        }
+    }
+
+    /**
+     * Deletes a tire usage record and recalculates aggregate tire set metrics.
+     *
+     * @param usageId usage record identifier
+     * @return {@code true} when the record was deleted
+     */
+    public boolean deleteTireUsage(long usageId) {
+        log.debug("deleteTireUsage[0]: usageId={}", usageId);
+        TireUsageRecord target = tireUsageRecords.get(usageId);
+        try {
+            if (target == null) {
+                throw new EntityNotFoundException("Tire usage record not found: id=" + usageId);
+            }
+            TireSet tireSet = requireTireSet(target.getTireSetId());
+            tireUsageRecords.remove(usageId);
+            recalculateTireSet(tireSet);
+            persist("deleteTireUsage[db]", () -> database.getTireUsageRecordProvider().deleteRecord(usageId));
+            persist("deleteTireUsage[db-tire]", () -> database.getTireSetProvider().saveRecord(tireSet));
+            log.info("deleteTireUsage[1]: usage id={} deleted; tire set id={} wear={}%",
+                    usageId, tireSet.getId(), tireSet.getWearPercent());
+            recordHistory("deleteTireUsage", target);
+            return true;
+        } catch (RuntimeException ex) {
+            recordHistory("deleteTireUsage", target, HistoryStatus.FAULT);
+            throw logAndRethrow("deleteTireUsage[err]", ex);
+        }
+    }
+
+    private void recalculateTireSet(TireSet tireSet) {
+        List<TireUsageRecord> usages = tireUsageRecords.values().stream()
+                .filter(usage -> Objects.equals(usage.getTireSetId(), tireSet.getId()))
+                .collect(Collectors.toList());
+        double maxWear = usages.stream()
+                .mapToDouble(TireUsageRecord::getWearAfterPercent)
+                .max()
+                .orElse(0.0);
+        int heatCycles = usages.stream().mapToInt(TireUsageRecord::getHeatCyclesAdded).sum();
+        double mileage = usages.stream().mapToDouble(TireUsageRecord::getDistanceKm).sum();
+        tireSet.setWearPercent(maxWear);
+        tireSet.setHeatCyclesCount(heatCycles);
+        tireSet.setTotalMileageKm(mileage);
+        if (maxWear >= 100.0) {
+            tireSet.setStatus(TireSetStatus.DISCARDED);
+        } else if (usages.isEmpty()) {
+            if (tireSet.getStatus() == TireSetStatus.IN_USE) {
+                tireSet.setStatus(TireSetStatus.NEW);
+            }
+        } else if (tireSet.getStatus() == TireSetStatus.NEW) {
+            tireSet.setStatus(TireSetStatus.IN_USE);
         }
     }
 
@@ -1741,6 +2874,33 @@ public class AutosportService {
             throw new EntityNotFoundException("Tire set not found: id=" + tireSetId);
         }
         return tireSet;
+    }
+
+    private CarSetup requireCarSetup(long setupId) {
+        CarSetup setup = carSetups.get(setupId);
+        if (setup == null) {
+            throw new EntityNotFoundException("Car setup not found: id=" + setupId);
+        }
+        return setup;
+    }
+
+    /**
+     * Reverses driver championship statistics when an already recorded race entry is removed.
+     *
+     * @param entry race entry being deleted
+     */
+    private void reverseRaceEntryStats(RaceEntry entry) {
+        if (entry == null || !entry.isFinished()) {
+            return;
+        }
+        TeamMember member = members.get(entry.getDriverId());
+        if (member instanceof Driver driver) {
+            driver.setTotalPoints(Math.max(0, driver.getTotalPoints() - entry.getPointsEarned()));
+            if (entry.getFinishPosition() == 1 && driver.getWinsCount() > 0) {
+                driver.setWinsCount(driver.getWinsCount() - 1);
+            }
+            persist("reverseRaceEntryStats[db]", () -> database.getTeamMemberProvider().saveRecord(driver));
+        }
     }
 
     private String requireText(String value, String fieldName) {
