@@ -5,7 +5,7 @@
     <property name="app.language">ru</property>
     <property name="team.defaultBudgetLimit">10000000</property>
     <property name="team.defaultChampionshipCategory">Touring</property>
-    <property name="db.url">jdbc:h2:mem:autosport;DB_CLOSE_DELAY=-1</property>
+    <property name="db.url">jdbc:h2:file:./data/h2db;DB_CLOSE_DELAY=-1</property>
     <property name="db.user">sa</property>
     <property name="db.password"></property>
     <property name="mongo.uri">mongodb://localhost:27017</property>

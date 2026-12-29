@@ -19,6 +19,9 @@
         <jackson.version>2.18.2</jackson.version>
         <mongodb.version>5.17.0</mongodb.version>
         <mongo.server.version>1.47.0</mongo.server.version>
+        <opencsv.version>5.10</opencsv.version>
+        <simplexml.version>2.7.1</simplexml.version>
+        <h2.version>2.3.232</h2.version>
         <junit.version>5.11.4</junit.version>
     </properties>
 
@@ -47,6 +50,21 @@
             <groupId>org.mongodb</groupId>
             <artifactId>mongodb-driver-sync</artifactId>
             <version>${mongodb.version}</version>
+        </dependency>
+        <dependency>
+            <groupId>com.opencsv</groupId>
+            <artifactId>opencsv</artifactId>
+            <version>${opencsv.version}</version>
+        </dependency>
+        <dependency>
+            <groupId>org.simpleframework</groupId>
+            <artifactId>simple-xml</artifactId>
+            <version>${simplexml.version}</version>
+        </dependency>
+        <dependency>
+            <groupId>com.h2database</groupId>
+            <artifactId>h2</artifactId>
+            <version>${h2.version}</version>
         </dependency>
         <dependency>
             <groupId>org.junit.jupiter</groupId>

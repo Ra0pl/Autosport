@@ -46,6 +46,7 @@ import ru.sfedu.autosport.model.team.Engineer;
 import ru.sfedu.autosport.model.team.Mechanic;
 import ru.sfedu.autosport.model.team.Team;
 import ru.sfedu.autosport.model.team.TeamMember;
+import ru.sfedu.autosport.provider.jdbc.AutosportDatabase;
 
 /**
  * In-memory implementation of the Autosport business logic (use cases from the UML diagram).
@@ -59,6 +60,7 @@ public class AutosportService {
 
     private final AtomicLong idGenerator = new AtomicLong(0);
     private final HistoryService historyService;
+    private final AutosportDatabase database;
     private volatile boolean historyEnabled;
     private final Map<Long, Team> teams = new LinkedHashMap<>();
     private final Map<Long, TeamMember> members = new LinkedHashMap<>();
@@ -79,7 +81,7 @@ public class AutosportService {
      * Creates a service without history persistence.
      */
     public AutosportService() {
-        this((HistoryRepository) null);
+        this((HistoryRepository) null, null);
     }
 
     /**
@@ -89,8 +91,92 @@ public class AutosportService {
      * @param historyRepository MongoDB-backed history repository, may be {@code null} to disable history
      */
     public AutosportService(HistoryRepository historyRepository) {
+        this(historyRepository, null);
+    }
+
+    /**
+     * Creates a service backed by the relational H2 database and optional history repository.
+     * All mutating business operations are persisted through the JDBC providers.
+     *
+     * @param historyRepository MongoDB-backed history repository, may be {@code null}
+     * @param database          relational H2 database facade, may be {@code null} to keep data in memory only
+     */
+    public AutosportService(HistoryRepository historyRepository, AutosportDatabase database) {
         this.historyService = historyRepository == null ? null : new HistoryService(historyRepository);
         this.historyEnabled = historyService != null;
+        this.database = database;
+        if (database != null) {
+            loadFromDatabase();
+        }
+    }
+
+    /**
+     * Restores previously persisted rows from the H2 database into the in-memory state
+     * and advances the identifier generator past the maximum stored identifier.
+     */
+    private void loadFromDatabase() {
+        teams.putAll(indexById(database.getTeamProvider().getAllRecords(), Team::getId));
+        members.putAll(indexById(database.getTeamMemberProvider().getAllRecords(), TeamMember::getId));
+        cars.putAll(indexById(database.getCarProvider().getAllRecords(), Car::getId));
+        carSetups.putAll(indexById(database.getCarSetupProvider().getAllRecords(), CarSetup::getId));
+        maintenanceRecords.putAll(indexById(database.getMaintenanceRecordProvider().getAllRecords(),
+                MaintenanceRecord::getId));
+        tireSets.putAll(indexById(database.getTireSetProvider().getAllRecords(), TireSet::getId));
+        tireUsageRecords.putAll(indexById(database.getTireUsageRecordProvider().getAllRecords(),
+                TireUsageRecord::getId));
+        races.putAll(indexById(database.getRaceProvider().getAllRecords(), Race::getId));
+        raceEntries.putAll(indexById(database.getRaceEntryProvider().getAllRecords(), RaceEntry::getId));
+        financialTransactions.putAll(indexById(database.getFinancialTransactionProvider().getAllRecords(),
+                FinancialTransaction::getId));
+        suppliers.putAll(indexById(database.getSupplierProvider().getAllRecords(), Supplier::getId));
+        supplyOrders.putAll(indexById(database.getSupplyOrderProvider().getAllRecords(), SupplyOrder::getId));
+        logisticsTransports.putAll(indexById(database.getLogisticsTransportProvider().getAllRecords(),
+                LogisticsTransport::getId));
+        long maxId = 0L;
+        for (Map<Long, ?> map : List.of(teams, members, cars, carSetups, maintenanceRecords, tireSets,
+                tireUsageRecords, races, raceEntries, financialTransactions, suppliers, supplyOrders,
+                logisticsTransports)) {
+            for (Long id : map.keySet()) {
+                if (id != null && id > maxId) {
+                    maxId = id;
+                }
+            }
+        }
+        idGenerator.set(maxId);
+        log.info("loadFromDatabase[1]: restored teams={}, members={}, cars={}, races={}, suppliers={}",
+                teams.size(), members.size(), cars.size(), races.size(), suppliers.size());
+    }
+
+    private static <E> Map<Long, E> indexById(List<E> records, java.util.function.Function<E, Long> idExtractor) {
+        Map<Long, E> result = new LinkedHashMap<>();
+        for (E record : records) {
+            Long id = idExtractor.apply(record);
+            if (id != null) {
+                result.put(id, record);
+            }
+        }
+        return result;
+    }
+
+    /**
+     * Returns the relational database facade when persistence is enabled.
+     *
+     * @return optional database facade
+     */
+    public Optional<AutosportDatabase> getDatabase() {
+        return Optional.ofNullable(database);
+    }
+
+    private void persist(String marker, Runnable action) {
+        if (database == null) {
+            return;
+        }
+        try {
+            action.run();
+        } catch (RuntimeException ex) {
+            log.error("{}: database persistence failed: {}", marker, ex.getMessage(), ex);
+            throw ex;
+        }
     }
 
     /**
@@ -161,6 +247,7 @@ public class AutosportService {
             team.setId(nextId());
             team.setCurrentBalance(0.0);
             teams.put(team.getId(), team);
+            persist("createTeam[db]", () -> database.getTeamProvider().saveRecord(team));
             log.info("createTeam[1]: team '{}' registered with id={}", team.getName(), team.getId());
             recordHistory("createTeam", team);
             return team;
@@ -215,6 +302,7 @@ public class AutosportService {
             member.setTeamId(team.getId());
             member.setActive(true);
             members.put(member.getId(), member);
+            persist("registerTeamMember[db]", () -> database.getTeamMemberProvider().saveRecord(member));
             log.info("registerTeamMember[1]: member {} {} registered in team '{}' with id={}",
                     member.getFirstName(), member.getLastName(), team.getName(), member.getId());
             recordHistory("registerTeamMember", member);
@@ -254,6 +342,7 @@ public class AutosportService {
             updatedData.setTeamId(existing.getTeamId());
             updatedData.setActive(existing.isActive());
             members.put(memberId, updatedData);
+            persist("updateTeamMember[db]", () -> database.getTeamMemberProvider().saveRecord(updatedData));
             log.info("updateTeamMember[1]: member id={} updated", memberId);
             recordHistory("updateTeamMember", updatedData);
             return updatedData;
@@ -276,6 +365,7 @@ public class AutosportService {
             TeamMember existing = requireMember(memberId);
             existing.setActive(false);
             members.remove(memberId);
+            persist("removeTeamMember[db]", () -> database.getTeamMemberProvider().deleteRecord(memberId));
             log.info("removeTeamMember[1]: member {} {} (id={}) excluded from team id={}",
                     existing.getFirstName(), existing.getLastName(), memberId, existing.getTeamId());
             recordHistory("removeTeamMember", existing);
@@ -331,6 +421,8 @@ public class AutosportService {
             engineer.setSpecialization(specialization.trim());
             engineer.setCertificationLevel(certificationLevel.trim());
             engineer.setTireSpecialist(tireSpecialist);
+            persist("assignEngineerSpecialization[db]",
+                    () -> database.getTeamMemberProvider().saveRecord(engineer));
             log.info("assignEngineerSpecialization[1]: engineer id={} specialization='{}', tireSpecialist={}",
                     memberId, engineer.getSpecialization(), tireSpecialist);
             recordHistory("assignEngineerSpecialization", engineer);
@@ -372,6 +464,7 @@ public class AutosportService {
                 car.setMileageKm(0.0);
             }
             cars.put(car.getId(), car);
+            persist("addCar[db]", () -> database.getCarProvider().saveRecord(car));
             log.info("addCar[1]: car '{}' ({}) added to team '{}' with id={}",
                     car.getModel(), car.getChassisNumber(), team.getName(), car.getId());
             recordHistory("addCar", car);
@@ -443,6 +536,7 @@ public class AutosportService {
                 setup.setVersionTag("v" + (versionCount + 1));
             }
             carSetups.put(setup.getId(), setup);
+            persist("changeCarConfiguration[db]", () -> database.getCarSetupProvider().saveRecord(setup));
             log.info("changeCarConfiguration[1]: car id={} saved setup version '{}' (id={}) by engineer id={}",
                     carId, setup.getVersionTag(), setup.getId(), engineerId);
             recordHistory("changeCarConfiguration", setup);
@@ -490,6 +584,7 @@ public class AutosportService {
                 throw new ValidationException("Car id=" + carId + " is already decommissioned");
             }
             car.setStatus(CarStatus.DECOMMISSIONED);
+            persist("decommissionCar[db]", () -> database.getCarProvider().saveRecord(car));
             log.info("decommissionCar[1]: car id={} decommissioned", carId);
             recordHistory("decommissionCar", car);
             return car;
@@ -522,6 +617,7 @@ public class AutosportService {
             }
             race.setId(nextId());
             races.put(race.getId(), race);
+            persist("createRace[db]", () -> database.getRaceProvider().saveRecord(race));
             log.info("createRace[1]: race '{}' (round {}) created with id={}",
                     race.getName(), race.getRoundNumber(), race.getId());
             recordHistory("createRace", race);
@@ -651,6 +747,7 @@ public class AutosportService {
             entry.setPointsEarned(0);
             entry.setFinished(false);
             raceEntries.put(entry.getId(), entry);
+            persist("enterRace[db]", () -> database.getRaceEntryProvider().saveRecord(entry));
             log.info("enterRace[1]: driver id={} with car id={} entered race id={} (entry id={})",
                     driverId, carId, raceId, entry.getId());
             recordHistory("enterRace", entry);
@@ -791,6 +888,11 @@ public class AutosportService {
             }
             entry.setBestLapTime(bestLapTime);
             entry.setPitStopsCount(pitStopsCount);
+            TeamMember resultDriver = members.get(entry.getDriverId());
+            if (resultDriver instanceof Driver) {
+                persist("recordRaceResult[db-driver]", () -> database.getTeamMemberProvider().saveRecord(resultDriver));
+            }
+            persist("recordRaceResult[db]", () -> database.getRaceEntryProvider().saveRecord(entry));
             recordHistory("recordRaceResult", entry);
             return entry;
         } catch (RuntimeException ex) {
@@ -834,6 +936,7 @@ public class AutosportService {
             }
             record.setId(nextId());
             maintenanceRecords.put(record.getId(), record);
+            persist("planMaintenance[db]", () -> database.getMaintenanceRecordProvider().saveRecord(record));
             log.info("planMaintenance[1]: maintenance id={} planned for car id={} on {}",
                     record.getId(), carId, scheduledDate);
             recordHistory("planMaintenance", record);
@@ -920,6 +1023,9 @@ public class AutosportService {
                 addFinancialTransaction(team.getId(), transaction);
                 repairCostsByCar.merge(car.getId(), repairCost, Double::sum);
             }
+            persist("performMaintenance[db-record]",
+                    () -> database.getMaintenanceRecordProvider().saveRecord(record));
+            persist("performMaintenance[db-car]", () -> database.getCarProvider().saveRecord(car));
             log.info("performMaintenance[1]: maintenance id={} completed by mechanic id={}, car id={} is READY",
                     recordId, mechanicId, car.getId());
             recordHistory("performMaintenance", record);
@@ -1006,6 +1112,8 @@ public class AutosportService {
                     : -transaction.getAmount();
             team.setCurrentBalance(team.getCurrentBalance() + signedAmount);
             financialTransactions.put(transaction.getId(), transaction);
+            persist("addFinancialTransaction[db]", () -> database.getFinancialTransactionProvider().saveRecord(transaction));
+            persist("addFinancialTransaction[db-team]", () -> database.getTeamProvider().saveRecord(team));
             log.info("addFinancialTransaction[1]: transaction id={} {} {} {} for team id={}; balance={}",
                     transaction.getId(), transaction.getType(), transaction.getAmount(),
                     transaction.getCurrency(), teamId, team.getCurrentBalance());
@@ -1076,6 +1184,7 @@ public class AutosportService {
             }
             supplier.setId(nextId());
             suppliers.put(supplier.getId(), supplier);
+            persist("addSupplier[db]", () -> database.getSupplierProvider().saveRecord(supplier));
             log.info("addSupplier[1]: supplier '{}' registered with id={}",
                     supplier.getCompanyName(), supplier.getId());
             recordHistory("addSupplier", supplier);
@@ -1138,6 +1247,7 @@ public class AutosportService {
                 order.setStatus(DeliveryStatus.PLANNED);
             }
             supplyOrders.put(order.getId(), order);
+            persist("createSupplyOrder[db]", () -> database.getSupplyOrderProvider().saveRecord(order));
             log.info("createSupplyOrder[1]: order '{}' created with id={}, total={}",
                     order.getOrderNumber(), order.getId(), order.getTotalAmount());
             recordHistory("createSupplyOrder", order);
@@ -1220,6 +1330,8 @@ public class AutosportService {
                 transport.setStatus(DeliveryStatus.PLANNED);
             }
             logisticsTransports.put(transport.getId(), transport);
+            persist("addLogisticsTransport[db]",
+                    () -> database.getLogisticsTransportProvider().saveRecord(transport));
             log.info("addLogisticsTransport[1]: transport id={} ({}) registered for team '{}'",
                     transport.getId(), transport.getTransportType(), team.getName());
             recordHistory("addLogisticsTransport", transport);
@@ -1296,6 +1408,7 @@ public class AutosportService {
                 tireSet.setMaintenanceRecordIds(new java.util.ArrayList<>());
             }
             tireSets.put(tireSet.getId(), tireSet);
+            persist("addTireSet[db]", () -> database.getTireSetProvider().saveRecord(tireSet));
             log.info("addTireSet[1]: tire set '{}' registered with id={}", tireSet.getSetCode(), tireSet.getId());
             recordHistory("addTireSet", tireSet);
             return tireSet;
@@ -1324,6 +1437,7 @@ public class AutosportService {
                 throw new ValidationException("Cannot assign discarded tire set id=" + tireSetId);
             }
             tireSet.setCarId(carId);
+            persist("assignTireSetToCar[db]", () -> database.getTireSetProvider().saveRecord(tireSet));
             log.info("assignTireSetToCar[1]: tire set id={} assigned to car id={}", tireSetId, carId);
             recordHistory("assignTireSetToCar", tireSet);
             return tireSet;
@@ -1420,6 +1534,8 @@ public class AutosportService {
             } else if (tireSet.getStatus() == TireSetStatus.NEW) {
                 tireSet.setStatus(TireSetStatus.IN_USE);
             }
+            persist("recordTireUsage[db]", () -> database.getTireUsageRecordProvider().saveRecord(usage));
+            persist("recordTireUsage[db-tire]", () -> database.getTireSetProvider().saveRecord(tireSet));
             log.info("recordTireUsage[1]: usage id={} recorded for tire set id={}, wear={}%, status={}",
                     usage.getId(), tireSetId, tireSet.getWearPercent(), tireSet.getStatus());
             recordHistory("recordTireUsage", usage);

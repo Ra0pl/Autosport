@@ -7,7 +7,7 @@ team:
   defaultBudgetLimit: 10000000
   defaultChampionshipCategory: Touring
 db:
-  url: "jdbc:h2:mem:autosport;DB_CLOSE_DELAY=-1"
+  url: "jdbc:h2:file:./data/h2db;DB_CLOSE_DELAY=-1"
   user: sa
   password: ""
 mongo:

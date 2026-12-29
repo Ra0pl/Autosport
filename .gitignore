@@ -40,4 +40,5 @@ build/
 ### Project runtime and IDE
 .idea/
 logs/
+data/
 *.log

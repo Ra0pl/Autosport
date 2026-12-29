@@ -1,5 +1,6 @@
 package ru.sfedu.autosport;
 
+import java.nio.file.Path;
 import java.util.Collection;
 import java.util.Comparator;
 import java.util.List;
@@ -13,6 +14,9 @@ import org.apache.logging.log4j.Logger;
 import ru.sfedu.autosport.config.ConfigManager;
 import ru.sfedu.autosport.history.HistoryRepository;
 import ru.sfedu.autosport.history.MongoHistoryRepository;
+import ru.sfedu.autosport.provider.DataProviderFactory;
+import ru.sfedu.autosport.provider.IDataProvider;
+import ru.sfedu.autosport.provider.jdbc.AutosportDatabase;
 import ru.sfedu.autosport.service.AutosportService;
 import ru.sfedu.autosport.utils.CollectionUtils;
 
@@ -27,7 +31,9 @@ public class AutosportClient implements AutoCloseable {
 
     private final ConfigManager configManager;
     private final MongoHistoryRepository historyRepository;
+    private final AutosportDatabase database;
     private final AutosportService service;
+    private final Path dataDirectory;
 
     /**
      * Creates the client, loads environment configuration and logs startup information.
@@ -51,8 +57,43 @@ public class AutosportClient implements AutoCloseable {
         log.info("Configuration loaded from '{}' ({} parameters)",
                 configManager.getSourcePath(), configManager.asMap().size());
         this.historyRepository = createHistoryRepository(configManager);
-        this.service = new AutosportService(historyRepository);
+        this.database = createDatabase(configManager);
+        this.service = new AutosportService(historyRepository, database);
+        this.dataDirectory = resolveDataDirectory(configManager);
+        log.info("File data providers configured: csv={}, xml={}",
+                dataDirectory.resolve("csv"), dataDirectory.resolve("xml"));
         logBasicSystemInfo();
+    }
+
+    private AutosportDatabase createDatabase(ConfigManager configManager) {
+        String url = configManager.getString(Constants.DB_URL_KEY, null);
+        if (url == null || url.isBlank()) {
+            log.warn("Relational database is not configured (missing '{}'): running in memory only",
+                    Constants.DB_URL_KEY);
+            return null;
+        }
+        String user = configManager.getString(Constants.DB_USER_KEY, Constants.DEFAULT_DB_USER);
+        String password = configManager.getString(Constants.DB_PASSWORD_KEY, Constants.DEFAULT_DB_PASSWORD);
+        AutosportDatabase db = new AutosportDatabase(url.trim(), user, password);
+        log.info("Relational H2 database initialized: url={}", db.getH2Database().getJdbcUrl());
+        return db;
+    }
+
+    /**
+     * Returns the relational H2 database facade when the database is configured.
+     *
+     * @return optional database facade
+     */
+    public Optional<AutosportDatabase> getDatabase() {
+        return Optional.ofNullable(database);
+    }
+
+    private Path resolveDataDirectory(ConfigManager configManager) {
+        String configured = configManager.getString(Constants.DATA_DIR_KEY, Constants.DEFAULT_DATA_DIR);
+        if (configured == null || configured.isBlank()) {
+            configured = Constants.DEFAULT_DATA_DIR;
+        }
+        return Path.of(configured.trim()).toAbsolutePath().normalize();
     }
 
     private MongoHistoryRepository createHistoryRepository(ConfigManager configManager) {
@@ -84,6 +125,9 @@ public class AutosportClient implements AutoCloseable {
         if (historyRepository != null) {
             historyRepository.close();
         }
+        if (database != null) {
+            database.close();
+        }
     }
 
     /**
@@ -102,6 +146,42 @@ public class AutosportClient implements AutoCloseable {
      */
     public AutosportService getService() {
         return service;
+    }
+
+    /**
+     * Returns the absolute root directory for file data providers.
+     * CSV files are stored in {@code <dataDir>/csv} and XML files in {@code <dataDir>/xml}.
+     *
+     * @return absolute normalized data directory
+     */
+    public Path getDataDirectory() {
+        return dataDirectory;
+    }
+
+    /**
+     * Creates a CSV data provider for the given domain entity class.
+     * The entity is stored at {@code <dataDir>/csv/<EntitySimpleName>.csv}.
+     *
+     * @param entityClass entity class
+     * @param <T>         entity type
+     * @return CSV data provider
+     */
+    public <T> IDataProvider<T> createCsvDataProvider(Class<T> entityClass) {
+        log.debug("createCsvDataProvider[0]: entity={}", entityClass == null ? null : entityClass.getSimpleName());
+        return DataProviderFactory.createCsv(entityClass, dataDirectory);
+    }
+
+    /**
+     * Creates an XML data provider for the given domain entity class.
+     * The entity is stored at {@code <dataDir>/xml/<EntitySimpleName>.xml}.
+     *
+     * @param entityClass entity class
+     * @param <T>         entity type
+     * @return XML data provider
+     */
+    public <T> IDataProvider<T> createXmlDataProvider(Class<T> entityClass) {
+        log.debug("createXmlDataProvider[0]: entity={}", entityClass == null ? null : entityClass.getSimpleName());
+        return DataProviderFactory.createXml(entityClass, dataDirectory);
     }
 
     /**
