@@ -1,8 +1,5 @@
 package ru.sfedu.autosport;
 
-import java.io.BufferedReader;
-import java.io.IOException;
-import java.io.InputStreamReader;
 import java.time.LocalDate;
 import java.time.LocalDateTime;
 import java.util.List;
@@ -46,7 +43,7 @@ public class Main {
 
     private static final Logger log = LogManager.getLogger(Main.class);
 
-    private static final String HELP = String.join(System.lineSeparator(),
+    static final String HELP = String.join(System.lineSeparator(),
             "Autosport CLI",
             "Usage: java -jar Autosport.jar [command]",
             "Commands:",
@@ -56,25 +53,15 @@ public class Main {
             "  history - show the latest 20 object history records from MongoDB",
             "  files   - save sample records through CSV and XML data providers",
             "  database- show H2 database tables and row counts",
-            "  menu    - run interactive menu loop",
+            "  menu    - run interactive menu with full CRUD operations",
             "JVM options:",
             "  -Dconfig.path=environment.yml   environment configuration file",
             "  -Dlog4j.configurationFile=...   custom log4j2 configuration");
 
-    private static final String MENU = String.join(System.lineSeparator(),
-            "========== Autosport Menu ==========",
-            "  1 - Show help",
-            "  2 - Show configuration",
-            "  3 - Run demo scenario",
-            "  4 - Show MongoDB history",
-            "  5 - Save CSV/XML sample records",
-            "  6 - Show H2 database tables and row counts",
-            "  0 - Exit",
-            "====================================");
-
     /**
-     * Application entry point. Without arguments (or with {@code menu}) starts an
-     * interactive menu loop; a single argument executes one command and exits.
+     * Application entry point. Without arguments (or with {@code menu}) starts the
+     * interactive menu loop exposing all CRUD and business operations; a single
+     * argument executes one command and exits.
      *
      * @param args command-line arguments
      */
@@ -82,65 +69,13 @@ public class Main {
         log.debug("main[0]: starting Autosport CLI with {} arguments", args == null ? 0 : args.length);
         try (AutosportClient client = new AutosportClient()) {
             if (args == null || args.length == 0 || "menu".equalsIgnoreCase(args[0].trim())) {
-                runInteractiveMenu(client);
+                new ConsoleMenu(client).run();
                 return;
             }
             executeCommand(client, args[0]);
         } catch (RuntimeException ex) {
             log.error("Application failed: {}", ex.getMessage(), ex);
         }
-    }
-
-    private static void runInteractiveMenu(AutosportClient client) {
-        log.info("{}{}{}", System.lineSeparator(), MENU, System.lineSeparator());
-        try (BufferedReader reader = new BufferedReader(new InputStreamReader(System.in))) {
-            boolean running = true;
-            while (running) {
-                log.info("Select menu item: ");
-                String line;
-                try {
-                    line = reader.readLine();
-                } catch (IOException ex) {
-                    log.error("Failed to read menu input: {}", ex.getMessage());
-                    break;
-                }
-                if (line == null) {
-                    log.info("Menu input closed, exiting");
-                    break;
-                }
-                String choice = line.trim();
-                if (choice.isEmpty()) {
-                    continue;
-                }
-                running = handleMenuChoice(client, choice);
-            }
-        } catch (IOException ex) {
-            log.error("Failed to close menu input: {}", ex.getMessage());
-        }
-    }
-
-    private static boolean handleMenuChoice(AutosportClient client, String choice) {
-        String normalized = choice.toLowerCase();
-        if ("0".equals(normalized) || "exit".equals(normalized) || "quit".equals(normalized)
-                || "q".equals(normalized) || "выход".equals(normalized)) {
-            log.info("Exiting menu");
-            return false;
-        }
-        try {
-            switch (normalized) {
-                case "1", "help" -> log.info("{}{}{}", System.lineSeparator(), HELP, System.lineSeparator());
-                case "2", "config" -> showConfig(client);
-                case "3", "demo" -> runDemo(client);
-                case "4", "history" -> showHistory(client);
-                case "5", "files" -> runFilesDemo(client);
-                case "6", "database", "db" -> showDatabase(client);
-                default -> log.error("Unknown menu item: {}", choice);
-            }
-        } catch (RuntimeException ex) {
-            log.error("Menu action failed: {}", ex.getMessage(), ex);
-        }
-        log.info("{}{}{}", System.lineSeparator(), MENU, System.lineSeparator());
-        return true;
     }
 
     private static void executeCommand(AutosportClient client, String rawCommand) {
@@ -160,7 +95,7 @@ public class Main {
         }
     }
 
-    private static void showConfig(AutosportClient client) {
+    static void showConfig(AutosportClient client) {
         log.info("Environment configuration source: {}", client.getConfigManager().getSourcePath());
         log.info("app.name={}", client.getConfigValue("app.name", Constants.APP_NAME));
         log.info("app.currency={}", client.getConfigValue(Constants.APP_CURRENCY_KEY,
@@ -182,7 +117,7 @@ public class Main {
         log.info("data.xml.dir={}", client.getDataDirectory().resolve("xml"));
     }
 
-    private static void showDatabase(AutosportClient client) {
+    static void showDatabase(AutosportClient client) {
         ru.sfedu.autosport.provider.jdbc.AutosportDatabase db = client.getDatabase().orElse(null);
         if (db == null) {
             log.error("Relational H2 database is not configured");
@@ -205,7 +140,7 @@ public class Main {
         log.info("TABLE | logistics_transports | {}", db.getLogisticsTransportProvider().getAllRecords().size());
     }
 
-    private static void showHistory(AutosportClient client) {
+    static void showHistory(AutosportClient client) {
         HistoryRepository repository = client.getHistoryRepository().orElse(null);
         if (repository == null) {
             log.error("MongoDB history repository is not configured");
@@ -224,7 +159,7 @@ public class Main {
         }
     }
 
-    private static void runFilesDemo(AutosportClient client) {
+    static void runFilesDemo(AutosportClient client) {
         log.info("=== CSV / XML data providers demo ===");
         Team team = new Team();
         team.setId(1L);
@@ -267,7 +202,7 @@ public class Main {
         log.debug("Saved record: {}", saved);
     }
 
-    private static void runDemo(AutosportClient client) {
+    static void runDemo(AutosportClient client) {
         AutosportService service = client.getService();
         String runTag = Long.toString(System.currentTimeMillis());
         log.info("=== Autosport business logic demo ===");

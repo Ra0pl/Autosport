@@ -5,7 +5,7 @@
 настройки, этапы чемпионата и заявки экипажей, техническое обслуживание, шины, финансы, логистика и
 аналитика.
 
-Реализованы **четыре лабораторные работы** методического практикума:
+Реализованы **лабораторные работы** методического практикума:
 
 1. **«Проектирование модели предметной области»** — 19 сущностей и 11 перечислений по UML-диаграмме
    классов, бизнес-логика по диаграмме вариантов использования.
@@ -20,10 +20,14 @@
    MongoDB Java Driver (`mongodb-driver-sync`), репозиторий с CRUD и запросами по предметной
    области, конвертация объектов в JSON и обратно средствами Jackson, запись истории операций
    бизнес-логики со статусами `SUCCESS`/`FAULT`.
+5. **Файловые провайдеры CSV/XML** — чтение и запись сущностей через `IDataProvider`,
+   `DataProviderCsv`, `DataProviderXml` и `DataProviderFactory`.
+6. **Реляционная база данных H2** — 13 таблиц со связями и каскадами, JDBC-провайдеры для всех
+   сущностей, персистентное хранение в `./data/h2db`.
 
-Дополнительно реализованы **бизнес-логика** основных вариантов использования и **CLI-запуск**
-(`help`, `config`, `demo`, `history`). Хранение в CSV/XML и JDBC-провайдеры планируется добавить в
-следующих лабораторных работах.
+Дополнительно реализованы **полная бизнес-логика (CRUD)** для всех сущностей, **интерактивное
+консольное меню** с доступом ко всем операциям и **CLI-запуск** (`help`, `config`, `demo`, `history`,
+`files`, `database`, `menu`).
 
 ## Требования
 
@@ -44,7 +48,20 @@ java -jar target/Autosport-0.1.0.jar help
 java -jar target/Autosport-0.1.0.jar config
 java -jar target/Autosport-0.1.0.jar demo
 java -jar target/Autosport-0.1.0.jar history
+java -jar target/Autosport-0.1.0.jar files
+java -jar target/Autosport-0.1.0.jar database
+
+# интерактивное меню (также запускается без аргументов)
+java -jar target/Autosport-0.1.0.jar menu
 ```
+
+Интерактивное меню (`ru.sfedu.autosport.ConsoleMenu`) содержит подменю для всех 13 сущностей:
+список, поиск по id, создание, обновление и удаление (CRUD), а также доменные операции (расчёт
+баланса команды, аналитика, зачисление на гонку и результат, ТО, назначение шин, заказы и
+логистика), просмотр таблиц H2, истории MongoDB, демонстрацию CSV/XML и полный demo-сценарий.
+Подписи меню написаны на ASCII, чтобы корректно отображаться в консоли Windows. При удалении
+сущностей выполняются каскадные операции и пересчёт связанных показателей (баланс команды,
+статистика пилотов, износ шин).
 
 Для записи истории в `demo` и чтения в `history` нужен запущенный MongoDB (по умолчанию
 `mongodb://localhost:27017`, база `autosport`, коллекция `history`). Без доступного сервера
@@ -83,7 +100,8 @@ environment.xml              те же параметры в XML
 src/main/java/ru/sfedu/autosport
 ├── Constants.java           константы JVM-свойств, ключей и значений по умолчанию
 ├── AutosportClient.java     публичный API библиотеки (конфигурация, логирование, коллекции, сервис)
-├── Main.java                CLI-точка входа (help / config / demo / history)
+├── ConsoleMenu.java         интерактивное ASCII-меню: полный CRUD всех сущностей и бизнес-операции
+├── Main.java                CLI-точка входа (help / config / demo / history / files / database / menu)
 ├── config/                  ConfigManager, ConfigFormat, ConfigReader и 3 реализации чтения
 ├── exception/               AutosportException, ConfigurationException, ValidationException, EntityNotFoundException, HistoryException
 ├── history/                 История объектов в MongoDB: HistoryContent, HistoryStatus, HistoryRepository,
@@ -94,7 +112,9 @@ src/main/java/ru/sfedu/autosport
 │   ├── logistics/           Supplier, SupplyOrder, LogisticsTransport и перечисления
 │   ├── fleet/               Car, CarSetup, MaintenanceRecord, TireSet, TireUsageRecord и перечисления
 │   └── racing/              Race, RaceEntry
-├── service/                 AutosportService — бизнес-логика (in-memory) с записью истории в MongoDB
+├── provider/                IDataProvider, CSV/XML-провайдеры, DataProviderFactory
+│   └── jdbc/                H2Database, AutosportDatabase и JDBC-провайдеры 13 таблиц
+├── service/                 AutosportService — бизнес-логика, CRUD, каскады, аналитика, запись истории
 └── utils/                   CollectionUtils — обобщённые методы над коллекциями; JsonUtils — JSON-конвертация
 src/main/resources/log4j2.xml конфигурация логгера (STDOUT + RollingFile)
 src/test/java/...             JUnit 5 тесты
@@ -222,7 +242,13 @@ mvn clean test
 - `AutosportClientTest` — API клиента, конфигурация, обобщённые методы;
 - `AutosportServiceTest` — позитивные и негативные сценарии бизнес-логики (участники, болиды и
   версии настроек, заявки и результаты гонок, ТО и финансы, шины/логистика, аналитика);
-- `MainTest` — smoke-тесты CLI-команд `help`, `config`, `demo`, `history`, неизвестной команды.
+- `MainTest` — smoke-тесты CLI-команд `help`, `config`, `demo`, `history`, неизвестной команды и
+  интерактивного меню;
+- `ConsoleMenuTest` — сценарии интерактивного меню (CRUD команды, чтение, обновление, удаление);
+- `ServiceCrudTest` — update/delete всех сущностей, каскады, пересчёт баланса/статистики/износа шин
+  и проверка персистентности в H2 после перезапуска;
+- `H2DatabaseTest`, `DataProviderCsvTest`, `DataProviderXmlTest`, `DataProviderFactoryTest` —
+  реляционное и файловое хранение.
 
 ## Git Flow
 
@@ -231,13 +257,6 @@ mvn clean test
 - `main` — стабильные релизы (начальный коммит; релизы вливаются из `release/*`);
 - `develop` — интеграционная ветка;
 - `feature/lab1-domain-model`, `feature/lab2-logging`, `feature/lab3-environment-config`,
-  `feature/business-logic`, `feature/mongodb-history` — ветки лабораторных работ, влитые в
-  `develop` через `--no-ff`.
-
-## Следующие шаги (следующие лабораторные)
-
-1. API для файловых источников данных CSV/XML (`IDataProvider`, `DataProviderCsv`, `DataProviderXml`)
-   для каждой сущности.
-2. Обработка ошибок и тесты с ожидаемыми исключениями.
-3. JDBC-провайдер с переключением платформы СУБД через конфигурацию.
-4. Расширение CLI до сигнатуры `<провайдер> <операция> <данные>`.
+  `feature/business-logic`, `feature/mongodb-history`, `feature/file-data-providers`,
+  `feature/h2-database`, `feature/interactive-menu`, `feature/full-crud-menu` — ветки,
+  влитые в `develop` через `--no-ff`.
