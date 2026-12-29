@@ -7,6 +7,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 import ru.sfedu.autosport.exception.DataProviderException;
 import ru.sfedu.autosport.exception.ValidationException;
@@ -16,6 +17,7 @@ import ru.sfedu.autosport.model.team.Team;
 /**
  * CSV-specific tests for {@link DataProviderCsv}.
  */
+@Tag("crud")
 class DataProviderCsvTest extends AbstractFileDataProviderTest {
 
     @Override

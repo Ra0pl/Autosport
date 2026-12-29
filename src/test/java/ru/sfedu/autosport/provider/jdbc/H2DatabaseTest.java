@@ -14,6 +14,7 @@ import java.sql.Statement;
 import java.time.LocalDate;
 import java.time.LocalDateTime;
 import java.util.List;
+import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 import ru.sfedu.autosport.exception.DatabaseIntegrityException;
@@ -51,6 +52,7 @@ import ru.sfedu.autosport.service.AutosportService;
  * Integration tests for the relational H2 schema, JDBC providers, relations,
  * integrity constraints and file persistence.
  */
+@Tag("crud")
 class H2DatabaseTest {
 
     private static String fileUrl(Path dir) {

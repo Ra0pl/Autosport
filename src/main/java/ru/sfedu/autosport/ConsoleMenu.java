@@ -1966,7 +1966,7 @@ public class ConsoleMenu {
                 try {
                     action.execute();
                 } catch (RuntimeException ex) {
-                    log.error("Action failed: {}", ex.getMessage());
+                    log.error("Action failed: {}", ex.getMessage(), ex);
                 }
             }
             if (eof) {
@@ -1988,7 +1988,7 @@ public class ConsoleMenu {
             return line.trim();
         } catch (IOException ex) {
             eof = true;
-            log.error("Failed to read console input: {}", ex.getMessage());
+            log.error("Failed to read console input: {}", ex.getMessage(), ex);
             return null;
         }
     }

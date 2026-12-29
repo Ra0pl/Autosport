@@ -367,7 +367,7 @@ public class Main {
                 log.info("MongoDB object history records stored: {}",
                         client.getHistoryRepository().get().count());
             } catch (RuntimeException ex) {
-                log.warn("Failed to count MongoDB object history records: {}", ex.getMessage());
+                log.warn("Failed to count MongoDB object history records: {}", ex.getMessage(), ex);
             }
         } else {
             log.warn("MongoDB object history was not recorded (storage is unavailable or disabled)");

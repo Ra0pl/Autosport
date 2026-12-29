@@ -383,7 +383,7 @@ public abstract class AbstractFileDataProvider<T> implements IDataProvider<T> {
                     Files.deleteIfExists(tempFile);
                 } catch (IOException ex) {
                     log.warn("writeAll[err]: failed to delete temporary file {}: {}",
-                            tempFile, ex.getMessage());
+                            tempFile, ex.getMessage(), ex);
                 }
             }
         }
