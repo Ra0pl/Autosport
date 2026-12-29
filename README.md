@@ -306,6 +306,7 @@ docker compose up -d
 docker compose run --rm app help
 docker compose run --rm app config
 docker compose run --rm app demo
+docker compose run --rm app menu
 
 # только тесты
 docker compose run --rm test
