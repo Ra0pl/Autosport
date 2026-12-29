@@ -282,6 +282,25 @@ CRUD-тесты помечены тегом `crud` и могут запуска�
 - `H2DatabaseTest`, `DataProviderCsvTest`, `DataProviderXmlTest`, `DataProviderFactoryTest` —
   реляционное и файловое хранение (CRUD, уникальные индексы, внешние ключи, повреждённые файлы).
 
+## Запуск в Docker
+
+Проект можно собрать и запустить в контейнерах Docker (требуется Docker Engine и Docker Compose v2).
+Инструкция — в файле `DOCKER_SETUP.md`.
+
+```bash
+# сборка (выполняет все тесты) и запуск
+docker compose build
+docker compose up -d
+
+# CLI-команды
+docker compose run --rm app help
+docker compose run --rm app config
+docker compose run --rm app demo
+
+# только тесты
+docker compose run --rm test
+```
+
 ## Git Flow
 
 Проект ведётся по Git Flow:
