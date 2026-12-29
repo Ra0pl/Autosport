@@ -13,6 +13,7 @@ import ru.sfedu.autosport.model.finance.FinancialTransaction;
 import ru.sfedu.autosport.model.finance.TransactionType;
 import ru.sfedu.autosport.model.fleet.Car;
 import ru.sfedu.autosport.model.fleet.CarRole;
+import ru.sfedu.autosport.model.fleet.CarStatus;
 import ru.sfedu.autosport.model.fleet.CarSetup;
 import ru.sfedu.autosport.model.fleet.MaintenanceRecord;
 import ru.sfedu.autosport.model.fleet.SessionType;
@@ -20,20 +21,23 @@ import ru.sfedu.autosport.model.fleet.TireCompound;
 import ru.sfedu.autosport.model.fleet.TireSet;
 import ru.sfedu.autosport.model.fleet.TireUsageRecord;
 import ru.sfedu.autosport.model.logistics.DeliveryStatus;
+import ru.sfedu.autosport.model.logistics.LogisticsTransport;
 import ru.sfedu.autosport.model.logistics.Supplier;
 import ru.sfedu.autosport.model.logistics.SupplyCategory;
 import ru.sfedu.autosport.model.logistics.SupplyOrder;
+import ru.sfedu.autosport.model.logistics.TransportType;
 import ru.sfedu.autosport.model.racing.Race;
 import ru.sfedu.autosport.model.racing.RaceEntry;
 import ru.sfedu.autosport.model.team.Driver;
 import ru.sfedu.autosport.model.team.Engineer;
 import ru.sfedu.autosport.model.team.Mechanic;
 import ru.sfedu.autosport.model.team.Team;
+import ru.sfedu.autosport.provider.IDataProvider;
 import ru.sfedu.autosport.service.AutosportService;
 
 /**
  * Command-line entry point of the Autosport application.
- * Supported commands: {@code help}, {@code config}, {@code demo}, {@code history}.
+ * Supported commands: {@code help}, {@code config}, {@code demo}, {@code history}, {@code files}.
  */
 public class Main {
 
@@ -45,8 +49,10 @@ public class Main {
             "Commands:",
             "  help    - show this help",
             "  config  - show loaded environment configuration",
-            "  demo    - run an end-to-end business logic scenario (object changes are stored in MongoDB)",
+            "  demo    - run an end-to-end business logic scenario (persisted in H2 and MongoDB)",
             "  history - show the latest 20 object history records from MongoDB",
+            "  files   - save sample records through CSV and XML data providers",
+            "  database- show H2 database tables and row counts",
             "JVM options:",
             "  -Dconfig.path=environment.yml   environment configuration file",
             "  -Dlog4j.configurationFile=...   custom log4j2 configuration");
@@ -70,6 +76,8 @@ public class Main {
                 case "config" -> showConfig(client);
                 case "demo" -> runDemo(client);
                 case "history" -> showHistory(client);
+                case "files" -> runFilesDemo(client);
+                case "database", "db" -> showDatabase(client);
                 default -> {
                     log.error("Unknown command: {}", args[0]);
                     log.info("{}{}{}", System.lineSeparator(), HELP, System.lineSeparator());
@@ -97,6 +105,32 @@ public class Main {
                 Constants.DEFAULT_MONGO_DATABASE));
         log.info("mongo.collection={}", client.getConfigValue(Constants.MONGO_COLLECTION_KEY,
                 Constants.DEFAULT_MONGO_COLLECTION));
+        log.info("data.dir={}", client.getConfigValue(Constants.DATA_DIR_KEY, Constants.DEFAULT_DATA_DIR));
+        log.info("data.csv.dir={}", client.getDataDirectory().resolve("csv"));
+        log.info("data.xml.dir={}", client.getDataDirectory().resolve("xml"));
+    }
+
+    private static void showDatabase(AutosportClient client) {
+        ru.sfedu.autosport.provider.jdbc.AutosportDatabase db = client.getDatabase().orElse(null);
+        if (db == null) {
+            log.error("Relational H2 database is not configured");
+            return;
+        }
+        log.info("H2 database URL: {}", db.getH2Database().getJdbcUrl());
+        log.info("TABLE | teams | {}", db.getTeamProvider().getAllRecords().size());
+        log.info("TABLE | team_members | {}", db.getTeamMemberProvider().getAllRecords().size());
+        log.info("TABLE | cars | {}", db.getCarProvider().getAllRecords().size());
+        log.info("TABLE | car_setups | {}", db.getCarSetupProvider().getAllRecords().size());
+        log.info("TABLE | maintenance_records | {}", db.getMaintenanceRecordProvider().getAllRecords().size());
+        log.info("TABLE | tire_sets | {}", db.getTireSetProvider().getAllRecords().size());
+        log.info("TABLE | tire_usage_records | {}", db.getTireUsageRecordProvider().getAllRecords().size());
+        log.info("TABLE | races | {}", db.getRaceProvider().getAllRecords().size());
+        log.info("TABLE | race_entries | {}", db.getRaceEntryProvider().getAllRecords().size());
+        log.info("TABLE | financial_transactions | {}",
+                db.getFinancialTransactionProvider().getAllRecords().size());
+        log.info("TABLE | suppliers | {}", db.getSupplierProvider().getAllRecords().size());
+        log.info("TABLE | supply_orders | {}", db.getSupplyOrderProvider().getAllRecords().size());
+        log.info("TABLE | logistics_transports | {}", db.getLogisticsTransportProvider().getAllRecords().size());
     }
 
     private static void showHistory(AutosportClient client) {
@@ -118,12 +152,56 @@ public class Main {
         }
     }
 
+    private static void runFilesDemo(AutosportClient client) {
+        log.info("=== CSV / XML data providers demo ===");
+        Team team = new Team();
+        team.setId(1L);
+        team.setName("File Provider Demo Team");
+        team.setBaseLocation("Rostov-on-Don");
+        team.setFoundedYear(2010);
+        team.setChampionshipCategory(client.getConfigValue(Constants.TEAM_DEFAULT_CATEGORY_KEY,
+                Constants.DEFAULT_TEAM_CATEGORY));
+        team.setBaseCurrency(client.getConfigValue(Constants.APP_CURRENCY_KEY, Constants.DEFAULT_APP_CURRENCY));
+        team.setSeasonBudgetLimit(Double.parseDouble(client.getConfigValue(
+                Constants.TEAM_DEFAULT_BUDGET_LIMIT_KEY,
+                String.valueOf(Constants.DEFAULT_TEAM_BUDGET_LIMIT))));
+
+        Car car = new Car();
+        car.setId(1L);
+        car.setChassisNumber("FILE-DEMO-001");
+        car.setModel("Formula Touring F1");
+        car.setManufacturer("Autosport Engineering");
+        car.setEngineModel("V6 Turbo Hybrid");
+        car.setHorsePower(750);
+        car.setWeightKg(798.0);
+        car.setMileageKm(1200.0);
+        car.setRole(CarRole.RACE_CAR);
+        car.setStatus(CarStatus.READY);
+        car.setTeamId(team.getId());
+
+        saveToProviders(client.createCsvDataProvider(Team.class), team);
+        saveToProviders(client.createXmlDataProvider(Team.class), team);
+        saveToProviders(client.createCsvDataProvider(Car.class), car);
+        saveToProviders(client.createXmlDataProvider(Car.class), car);
+        log.info("=== Files demo completed successfully ===");
+    }
+
+    private static <T> void saveToProviders(IDataProvider<T> provider, T record) {
+        provider.initDataSource();
+        T saved = provider.saveRecord(record);
+        log.info("Saved {} record to {} (stored records: {})",
+                provider.getEntityClass().getSimpleName(), provider.getDataSourcePath(),
+                provider.getAllRecords().size());
+        log.debug("Saved record: {}", saved);
+    }
+
     private static void runDemo(AutosportClient client) {
         AutosportService service = client.getService();
+        String runTag = Long.toString(System.currentTimeMillis());
         log.info("=== Autosport business logic demo ===");
 
         Team team = new Team();
-        team.setName("Autosport Demo Team");
+        team.setName("Autosport Demo Team " + runTag);
         team.setBaseLocation("Rostov-on-Don");
         team.setFoundedYear(2010);
         team.setChampionshipCategory(client.getConfigValue(Constants.TEAM_DEFAULT_CATEGORY_KEY,
@@ -137,14 +215,16 @@ public class Main {
         LocalDate today = LocalDate.now();
         Engineer engineer = new Engineer();
         fillMember(engineer, "Ivan", "Petrov", "Sergeevich", today.minusYears(35),
-                "RU", "+7-900-100-01-01", "ivan.petrov@autosport.example", today.minusYears(5), 8, 150000.0);
+                "RU", "+7-900-100-01-01", "ivan.petrov+" + runTag + "@autosport.example", today.minusYears(5), 8,
+                150000.0);
         engineer.setCertificationLevel("FIA Grade A");
         service.registerTeamMember(team.getId(), engineer);
         service.assignEngineerSpecialization(engineer.getId(), "Chassis and tires", "FIA Grade A", true);
 
         Mechanic mechanic = new Mechanic();
         fillMember(mechanic, "Sergey", "Sidorov", "Ivanovich", today.minusYears(40),
-                "RU", "+7-900-100-01-02", "sergey.sidorov@autosport.example", today.minusYears(7), 12, 110000.0);
+                "RU", "+7-900-100-01-02", "sergey.sidorov+" + runTag + "@autosport.example", today.minusYears(7), 12,
+                110000.0);
         mechanic.setPitStopRole("Wheel gun front-left");
         mechanic.setAssignedGarageBay(1);
         mechanic.setToolCertification("FIA Pit Stop Safety");
@@ -152,7 +232,8 @@ public class Main {
 
         Driver driver = new Driver();
         fillMember(driver, "Alexey", "Smirnov", "Dmitrievich", today.minusYears(26),
-                "RU", "+7-900-100-01-03", "alexey.smirnov@autosport.example", today.minusYears(3), 6, 250000.0);
+                "RU", "+7-900-100-01-03", "alexey.smirnov+" + runTag + "@autosport.example", today.minusYears(3), 6,
+                250000.0);
         driver.setLicenseNumber("FIA-RU-2026-044");
         driver.setLicenseExpiryDate(today.plusYears(2));
         driver.setRacingNumber(44);
@@ -172,7 +253,7 @@ public class Main {
         service.addFinancialTransaction(team.getId(), sponsorship);
 
         Car car = new Car();
-        car.setChassisNumber("AUT-2026-001");
+        car.setChassisNumber("AUT-" + runTag);
         car.setModel("Formula Touring F1");
         car.setManufacturer("Autosport Engineering");
         car.setEngineModel("V6 Turbo Hybrid");
@@ -205,6 +286,17 @@ public class Main {
         RaceEntry entry = service.enterRace(race.getId(), driver.getId(), car.getId());
         service.recordRaceResult(race.getId(), entry.getId(), 1, "1:32.456", 1, true, null);
 
+        LogisticsTransport transport = new LogisticsTransport();
+        transport.setTransportType(TransportType.CAR_TRANSPORTER_TRUCK);
+        transport.setDepartureLocation("Rostov-on-Don");
+        transport.setDestinationLocation(race.getTrackLocation());
+        transport.setDepartureDate(today.plusDays(1));
+        transport.setArrivalDate(today.plusDays(2));
+        transport.setCargoDescription("Race car " + car.getChassisNumber() + " and spare parts");
+        transport.setPassengersCount(8);
+        transport.setStatus(DeliveryStatus.PLANNED);
+        service.addLogisticsTransport(team.getId(), race.getId(), transport);
+
         Supplier supplier = new Supplier();
         supplier.setCompanyName("Pirelli Demo Supplier");
         supplier.setSupplyCategory(SupplyCategory.TIRES);
@@ -216,7 +308,7 @@ public class Main {
         service.addSupplier(supplier);
 
         SupplyOrder order = new SupplyOrder();
-        order.setOrderNumber("ORD-2026-001");
+        order.setOrderNumber("ORD-" + runTag);
         order.setCategory(SupplyCategory.TIRES);
         order.setOrderDate(today.minusDays(20));
         order.setExpectedDeliveryDate(today.minusDays(5));
@@ -228,7 +320,7 @@ public class Main {
         service.createSupplyOrder(team.getId(), supplier.getId(), order);
 
         TireSet tireSet = new TireSet();
-        tireSet.setSetCode("TS-2026-001");
+        tireSet.setSetCode("TS-" + runTag);
         tireSet.setCompound(TireCompound.SOFT);
         tireSet.setReceivedDate(today.minusDays(4));
         tireSet.setWearPercent(0.0);

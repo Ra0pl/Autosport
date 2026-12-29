@@ -27,6 +27,8 @@ public final class Constants {
     public static final String DB_URL_KEY = "db.url";
     public static final String DB_USER_KEY = "db.user";
     public static final String DB_PASSWORD_KEY = "db.password";
+    public static final String DEFAULT_DB_USER = "sa";
+    public static final String DEFAULT_DB_PASSWORD = "";
     public static final String MONGO_URI_KEY = "mongo.uri";
     public static final String MONGO_DATABASE_KEY = "mongo.database";
     public static final String MONGO_COLLECTION_KEY = "mongo.collection";
@@ -40,6 +42,7 @@ public final class Constants {
     public static final String DEFAULT_MONGO_DATABASE = "autosport";
     public static final String DEFAULT_MONGO_COLLECTION = "history";
     public static final long DEFAULT_MONGO_TIMEOUT_MS = 3_000L;
+    public static final String DEFAULT_DATA_DIR = "data";
 
     private Constants() {
     }
