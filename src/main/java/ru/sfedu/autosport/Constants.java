@@ -43,7 +43,7 @@ public final class Constants {
     public static final long DEFAULT_MONGO_TIMEOUT_MS = 3_000L;
     public static final String DEFAULT_DATA_DIR = "data";
     public static final String DEFAULT_DB_PLATFORM = "h2";
-    public static final String DEFAULT_H2_URL = "jdbc:h2:mem:autosport;DB_CLOSE_DELAY=-1";
+    public static final String DEFAULT_H2_URL = "jdbc:h2:file:./data/db/autosport";
     public static final String DEFAULT_MYSQL_URL = "jdbc:mysql://localhost:3306/autosport";
     public static final String DEFAULT_DB_USER = "sa";
     public static final String DEFAULT_DB_PASSWORD = "";

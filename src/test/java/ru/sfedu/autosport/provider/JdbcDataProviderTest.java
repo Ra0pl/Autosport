@@ -7,12 +7,14 @@ import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.List;
 import java.util.Optional;
 import java.util.UUID;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
+import ru.sfedu.autosport.Constants;
 import ru.sfedu.autosport.TestBase;
 import ru.sfedu.autosport.config.ConfigManager;
 import ru.sfedu.autosport.exception.ConfigurationException;
@@ -174,6 +176,48 @@ class JdbcDataProviderTest extends TestBase {
 
         assertThrows(DataProviderException.class, provider::initDataSource);
         assertThrows(DataProviderException.class, () -> provider.saveRecord(createTeam()));
+    }
+
+    @Test
+    void fileBasedH2PersistsRecordsBetweenProviderInstances() throws Exception {
+        Path dbDirectory = tempDir.resolve("db");
+        Path dbFile = dbDirectory.resolve("autosport");
+        String url = "jdbc:h2:file:" + dbFile.toAbsolutePath().toString().replace("\\", "/");
+        DatabaseConfig config = new DatabaseConfig(DatabasePlatform.H2, url, "sa", "");
+
+        JdbcDataProvider<Car> firstProvider = new JdbcDataProvider<>(Car.class, config);
+        Car saved = firstProvider.saveRecord(createCar());
+
+        assertTrue(saved.getId() != null && saved.getId() == 1L);
+        assertTrue(Files.isRegularFile(dbDirectory.resolve("autosport.mv.db")),
+                "H2 database file should exist after save");
+        assertTrue(Files.size(dbDirectory.resolve("autosport.mv.db")) > 0);
+
+        JdbcDataProvider<Car> reopenedProvider = new JdbcDataProvider<>(Car.class, config);
+        assertEquals(saved, reopenedProvider.getRecordById(1L).orElseThrow());
+        assertEquals(List.of(saved), reopenedProvider.getAllRecords());
+    }
+
+    @Test
+    void defaultH2ConfigurationUsesPersistentFileDatabase() throws Exception {
+        Path properties = tempDir.resolve("default-h2.properties");
+        Files.writeString(properties, "db.platform=h2\n", java.nio.charset.StandardCharsets.UTF_8);
+
+        DatabaseConfig config = DatabaseConfig.fromConfig(ConfigManager.load(properties.toString()));
+
+        assertEquals(DatabasePlatform.H2, config.getPlatform());
+        assertEquals(Constants.DEFAULT_H2_URL, config.getUrl());
+        assertTrue(config.getUrl().startsWith("jdbc:h2:file:"));
+        assertEquals("jdbc:h2:file:./data/db/autosport", config.getUrl());
+    }
+
+    @Test
+    void bundledEnvironmentConfigsUseFileBasedH2() {
+        for (String configPath : List.of("environment.properties", "environment.yml", "environment.xml")) {
+            DatabaseConfig config = DatabaseConfig.fromConfig(ConfigManager.load(configPath));
+            assertEquals(DatabasePlatform.H2, config.getPlatform(), configPath);
+            assertEquals("jdbc:h2:file:./data/db/autosport", config.getUrl(), configPath);
+        }
     }
 
     @Test
