@@ -6,6 +6,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.nio.file.Path;
 import java.time.LocalDate;
+import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 import ru.sfedu.autosport.model.finance.FinanceCategory;
@@ -27,9 +28,12 @@ import ru.sfedu.autosport.model.logistics.SupplyOrder;
 import ru.sfedu.autosport.model.logistics.TransportType;
 import ru.sfedu.autosport.model.racing.Race;
 import ru.sfedu.autosport.model.racing.RaceEntry;
+import ru.sfedu.autosport.model.team.AdminStaff;
+import ru.sfedu.autosport.model.team.Coach;
 import ru.sfedu.autosport.model.team.Driver;
 import ru.sfedu.autosport.model.team.Engineer;
 import ru.sfedu.autosport.model.team.Mechanic;
+import ru.sfedu.autosport.model.team.MedicalStaff;
 import ru.sfedu.autosport.model.team.Team;
 import ru.sfedu.autosport.model.team.TeamMember;
 import ru.sfedu.autosport.provider.jdbc.AutosportDatabase;
@@ -38,6 +42,7 @@ import ru.sfedu.autosport.provider.jdbc.AutosportDatabase;
  * Tests full service-level CRUD operations, cascading deletes and persistence
  * of updates/deletes in the H2 database.
  */
+@Tag("crud")
 class ServiceCrudTest {
 
     private static String fileUrl(Path dir) {
@@ -394,5 +399,62 @@ class ServiceCrudTest {
             assertTrue(db.getTeamProvider().getAllRecords().isEmpty());
             assertTrue(db.getTeamMemberProvider().getAllRecords().isEmpty());
         }
+    }
+
+    @Test
+    void additionalMemberSubtypesSupportCrud() {
+        AutosportService service = new AutosportService();
+        Team team = service.createTeam(team("Subtype Team"));
+
+        AdminStaff admin = new AdminStaff();
+        fillBaseMember(admin, "admin@example.com");
+        admin.setDepartment("Logistics");
+        admin.setPositionTitle("Team Manager");
+        admin.setAccessLevel("FULL");
+        admin = service.registerTeamMember(team.getId(), admin);
+
+        Coach coach = new Coach();
+        fillBaseMember(coach, "coach@example.com");
+        coach.setTrainingFocus("Racecraft");
+        coach.setCoachingLicense("FIA Coach");
+        coach = service.registerTeamMember(team.getId(), coach);
+
+        MedicalStaff medic = new MedicalStaff();
+        fillBaseMember(medic, "medic@example.com");
+        medic.setMedicalSpecialty("Trauma");
+        medic.setMedicalLicenseId("MED-1");
+        medic.setEmergencyCertified(true);
+        medic = service.registerTeamMember(team.getId(), medic);
+
+        AdminStaff updatedAdmin = new AdminStaff();
+        fillBaseMember(updatedAdmin, "admin@example.com");
+        updatedAdmin.setDepartment("Finance");
+        updatedAdmin.setPositionTitle("Finance Director");
+        updatedAdmin.setAccessLevel("READ");
+        service.updateTeamMember(admin.getId(), updatedAdmin);
+        assertEquals("Finance", ((AdminStaff) service.getMemberById(admin.getId())
+                .orElseThrow()).getDepartment());
+
+        Coach updatedCoach = new Coach();
+        fillBaseMember(updatedCoach, "coach@example.com");
+        updatedCoach.setTrainingFocus("Strategy");
+        updatedCoach.setCoachingLicense("FIA Coach 2");
+        service.updateTeamMember(coach.getId(), updatedCoach);
+        assertEquals("Strategy", ((Coach) service.getMemberById(coach.getId())
+                .orElseThrow()).getTrainingFocus());
+
+        MedicalStaff updatedMedic = new MedicalStaff();
+        fillBaseMember(updatedMedic, "medic@example.com");
+        updatedMedic.setMedicalSpecialty("Emergency");
+        updatedMedic.setMedicalLicenseId("MED-2");
+        updatedMedic.setEmergencyCertified(true);
+        service.updateTeamMember(medic.getId(), updatedMedic);
+        assertEquals("Emergency", ((MedicalStaff) service.getMemberById(medic.getId())
+                .orElseThrow()).getMedicalSpecialty());
+
+        assertTrue(service.removeTeamMember(admin.getId()));
+        assertTrue(service.removeTeamMember(coach.getId()));
+        assertTrue(service.removeTeamMember(medic.getId()));
+        assertTrue(service.getAllMembers().isEmpty());
     }
 }

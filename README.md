@@ -40,6 +40,9 @@
 # запуск всех тестов
 mvn clean test
 
+# запуск только CRUD-тестов (JUnit 5 tag "crud")
+mvn clean test -Pcrud
+
 # сборка исполняемого jar (target/Autosport-0.1.0.jar)
 mvn clean package
 
@@ -220,11 +223,37 @@ src/test/resources/config/    тестовые конфигурации со с�
   БД. Используется встроенный сервер `de.bwaldvogel:mongo-java-server` (test scope), поэтому
   внешний MongoDB для `mvn test` не требуется.
 
+## Обработка исключений
+
+В приложении используются собственные исключения `AutosportException` и её наследники
+`ValidationException`, `EntityNotFoundException`, `DatabaseIntegrityException`, `DataProviderException`,
+`ConfigurationException`, `HistoryException`. Исключительные ситуации обрабатываются через `try/catch`:
+
+- `AutosportService` оборачивает каждую мутирующую операцию, пишет ошибку в лог со stacktrace,
+  фиксирует `FAULT` в истории объектов и пробрасывает доменное исключение (или оборачивает
+  непредвиденную ошибку в `AutosportException`); ошибки персистентности H2 логируются в `persist`;
+- `AbstractJdbcDataProvider` перехватывает `SQLException` и преобразует их в
+  `DatabaseIntegrityException`/`EntityNotFoundException`, а `AbstractFileDataProvider` —
+  ошибки ввода-вывода и формата в `DataProviderException`;
+- `ConsoleMenu` перехватывает ошибки действий и некорректный ввод (числа, даты, перечисления),
+  не завершая интерактивную сессию; `Main` перехватывает ошибки CLI-команд и логирует их;
+- запись истории в MongoDB устойчива к недоступности хранилища: ошибка логируется, история
+  отключается, а бизнес-операция продолжает выполняться.
+
 ## Тестирование
 
 ```bash
+# все тесты проекта
 mvn clean test
+
+# только CRUD-тесты (профиль crud, JUnit 5 @Tag("crud"))
+mvn clean test -Pcrud
 ```
+
+CRUD-тесты помечены тегом `crud` и могут запускаться отдельно профилем Maven `crud`
+(Surefire `<groups>crud</groups>`): `ServiceCrudTest`, `ServiceCrudExceptionTest`,
+`ConsoleMenuTest`, `H2DatabaseTest`, `DataProviderCsvTest`, `DataProviderXmlTest`.
+Обычный `mvn clean test` при этом запускает все тесты, включая CRUD.
 
 Тесты JUnit 5:
 
@@ -244,11 +273,14 @@ mvn clean test
   версии настроек, заявки и результаты гонок, ТО и финансы, шины/логистика, аналитика);
 - `MainTest` — smoke-тесты CLI-команд `help`, `config`, `demo`, `history`, неизвестной команды и
   интерактивного меню;
-- `ConsoleMenuTest` — сценарии интерактивного меню (CRUD команды, чтение, обновление, удаление);
-- `ServiceCrudTest` — update/delete всех сущностей, каскады, пересчёт баланса/статистики/износа шин
-  и проверка персистентности в H2 после перезапуска;
+- `ConsoleMenuTest` — сценарии интерактивного меню (CRUD команды, чтение, обновление, удаление,
+  обработка некорректного ввода, отсутствующих записей и ошибок действий);
+- `ServiceCrudTest` — create/update/delete всех сущностей (включая подтипы `TeamMember`), каскады,
+  пересчёт баланса/статистики/износа шин и проверка персистентности в H2 после перезапуска;
+- `ServiceCrudExceptionTest` — негативные CRUD-сценарии всех 13 сущностей: `ValidationException`,
+  `EntityNotFoundException`, дубликаты, неверные ссылки и состояния, ошибки персистентности;
 - `H2DatabaseTest`, `DataProviderCsvTest`, `DataProviderXmlTest`, `DataProviderFactoryTest` —
-  реляционное и файловое хранение.
+  реляционное и файловое хранение (CRUD, уникальные индексы, внешние ключи, повреждённые файлы).
 
 ## Git Flow
 
@@ -258,5 +290,5 @@ mvn clean test
 - `develop` — интеграционная ветка;
 - `feature/lab1-domain-model`, `feature/lab2-logging`, `feature/lab3-environment-config`,
   `feature/business-logic`, `feature/mongodb-history`, `feature/file-data-providers`,
-  `feature/h2-database`, `feature/interactive-menu`, `feature/full-crud-menu` — ветки,
-  влитые в `develop` через `--no-ff`.
+  `feature/h2-database`, `feature/interactive-menu`, `feature/full-crud-menu`,
+  `feature/error-handling-crud-tests` — ветки, влитые в `develop` через `--no-ff`.

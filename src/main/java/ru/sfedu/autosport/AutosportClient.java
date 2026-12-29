@@ -103,7 +103,7 @@ public class AutosportClient implements AutoCloseable {
             return repository;
         } catch (RuntimeException ex) {
             log.warn("MongoDB object history is disabled because its configuration is invalid: {}",
-                    ex.getMessage());
+                    ex.getMessage(), ex);
             return null;
         }
     }

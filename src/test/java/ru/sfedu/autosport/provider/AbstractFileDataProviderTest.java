@@ -10,6 +10,7 @@ import java.nio.file.Path;
 import java.time.LocalDateTime;
 import java.util.List;
 import java.util.Optional;
+import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 import ru.sfedu.autosport.TestBase;
@@ -26,6 +27,7 @@ import ru.sfedu.autosport.model.team.Team;
  * Shared contract tests for all file data provider implementations.
  * Concrete subclasses provide the CSV or XML provider under test.
  */
+@Tag("crud")
 abstract class AbstractFileDataProviderTest extends TestBase {
 
     @TempDir
