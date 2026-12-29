@@ -4,7 +4,7 @@
 
 ## Файлы
 
-- `Dockerfile` — многоэтапная сборка: первый этап использует образ `maven:3.9-eclipse-temurin-17` и выполняет `mvn package` (тесты включены); второй этап — минимальный образ `eclipse-temurin:17-jre` с полученным jar-файлом.
+- `Dockerfile` — многоэтапная сборка: первый этап использует образ `maven:3.9-eclipse-temurin-17` и выполняет `mvn package` (тесты включены, при `--build-arg SKIP_TESTS=1` тесты пропускаются); второй этап — минимальный образ `eclipse-temurin:17-jre` с полученным jar-файлом.
 - `docker-compose.yml` — сервисы:
   - `app` — собирает образ из `Dockerfile` и запускает CLI `java -jar Autosport-0.1.0.jar` (команда по умолчанию `help`);
   - `mongo` — MongoDB 7 для истории объектов (порт 27017);
@@ -41,6 +41,20 @@ docker compose run --rm app menu
 
 ```bash
 docker compose run --rm test
+```
+
+## Быстрая сборка без тестов
+
+По умолчанию сборка в образе выполняет все тесты. Чтобы собрать образ без тестов:
+
+```bash
+docker compose build --build-arg SKIP_TESTS=1
+```
+
+Или напрямую:
+
+```bash
+docker build --build-arg SKIP_TESTS=1 -t autosport .
 ```
 
 ## Примечания
