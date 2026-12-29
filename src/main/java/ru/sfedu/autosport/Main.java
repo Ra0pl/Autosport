@@ -63,13 +63,13 @@ public class Main {
 
     private static final String MENU = String.join(System.lineSeparator(),
             "========== Autosport Menu ==========",
-            "  1 - Показать справку",
-            "  2 - Показать конфигурацию",
-            "  3 - Запустить демо-сценарий",
-            "  4 - Показать историю MongoDB",
-            "  5 - Сохранить примеры CSV/XML",
-            "  6 - Показать таблицы и счётчики H2",
-            "  0 - Выход",
+            "  1 - Show help",
+            "  2 - Show configuration",
+            "  3 - Run demo scenario",
+            "  4 - Show MongoDB history",
+            "  5 - Save CSV/XML sample records",
+            "  6 - Show H2 database tables and row counts",
+            "  0 - Exit",
             "====================================");
 
     /**
@@ -96,7 +96,7 @@ public class Main {
         try (BufferedReader reader = new BufferedReader(new InputStreamReader(System.in))) {
             boolean running = true;
             while (running) {
-                log.info("Выберите пункт меню: ");
+                log.info("Select menu item: ");
                 String line;
                 try {
                     line = reader.readLine();
@@ -123,7 +123,7 @@ public class Main {
         String normalized = choice.toLowerCase();
         if ("0".equals(normalized) || "exit".equals(normalized) || "quit".equals(normalized)
                 || "q".equals(normalized) || "выход".equals(normalized)) {
-            log.info("Выход из меню");
+            log.info("Exiting menu");
             return false;
         }
         try {
