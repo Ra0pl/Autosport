@@ -8,7 +8,7 @@ team:
   defaultChampionshipCategory: Touring
 db:
   platform: h2
-  url: "jdbc:h2:mem:autosport;DB_CLOSE_DELAY=-1"
+  url: "jdbc:h2:file:./data/db/autosport"
   user: sa
   password: ""
 mongo:

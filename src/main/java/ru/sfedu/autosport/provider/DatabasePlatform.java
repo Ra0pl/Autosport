@@ -10,7 +10,7 @@ import ru.sfedu.autosport.exception.ConfigurationException;
  */
 public enum DatabasePlatform {
 
-    /** Embedded/in-memory H2 database, used by default and in tests. */
+    /** Embedded file-based H2 database stored in {@code data/db/autosport.mv.db}. */
     H2("h2", "org.h2.Driver", "CLOB", Constants.DEFAULT_H2_URL),
 
     /** MySQL database. */

@@ -44,6 +44,9 @@
 
 ## Сборка и запуск
 
+Подробная инструкция по запуску и проверке всех компонентов — в файле
+[`RUN_AND_VERIFY.md`](RUN_AND_VERIFY.md).
+
 ```bash
 # запуск всех тестов
 mvn clean test
@@ -82,9 +85,9 @@ java -jar target/Autosport-0.1.0.jar csv path Team
 |---|---|---|
 | CSV | H2/MySQL не используется | `<data.dir>/csv/<Entity>.csv` (например, `data/csv/Team.csv`) |
 | XML | H2/MySQL не используется | `<data.dir>/xml/<Entity>.xml` (например, `data/xml/Car.xml`) |
-| JDBC (`jdbc`) | `db.platform` из конфигурации | таблица `autosport_<entity>` в БД `db.url` (например, `autosport_team`) |
-| JDBC (`h2`) | H2 (`jdbc:h2:mem:autosport;DB_CLOSE_DELAY=-1`) | таблица `autosport_<entity>` в H2 |
-| JDBC (`mysql`) | MySQL (`jdbc:mysql://localhost:3306/autosport`) | таблица `autosport_<entity>` в MySQL |
+| JDBC (`jdbc`) | `db.platform` из конфигурации (по умолчанию `h2`) | таблица `autosport_<entity>` в БД `db.url` (например, `autosport_team`) |
+| JDBC (`h2`) | файловая H2 (`jdbc:h2:file:./data/db/autosport`) | `data/db/autosport.mv.db`, таблица `autosport_<entity>` |
+| JDBC (`mysql`) | опционально MySQL (`jdbc:mysql://localhost:3306/autosport`) | таблица `autosport_<entity>` в MySQL |
 
 Для каждой доменной сущности создаётся отдельный файл/таблица; в CSV первая строка — заголовок
 с именами полей, в XML — корневой элемент `<records>` с элементами `<record>` и `<field name="...">`,
@@ -296,17 +299,23 @@ src/test/resources/config/    тестовые конфигурации со с�
   `autosport_<entity>` (`id BIGINT PRIMARY KEY`, `payload CLOB/LONGTEXT` с JSON-состоянием объекта),
   поддержаны `initDataSource`, `saveRecord` (генерация id/замена/вставка), `updateRecord`,
   `deleteRecord(T/long)`, `getRecordById` (`Optional`), `getAllRecords`, `deleteAll`.
-- `DatabasePlatform` — `H2` (`h2`, драйвер `org.h2.Driver`, тип `CLOB`) и `MYSQL` (`mysql`, драйвер
-  `com.mysql.cj.jdbc.Driver`, тип `LONGTEXT`); алиасы `hsql`/`hsqldb` → H2, `mariadb` → MySQL.
+- `DatabasePlatform` — `H2` (`h2`, файловая БД по умолчанию, драйвер `org.h2.Driver`, тип `CLOB`)
+  и `MYSQL` (`mysql`, драйвер `com.mysql.cj.jdbc.Driver`, тип `LONGTEXT`); алиасы `hsql`/`hsqldb` → H2,
+  `mariadb` → MySQL.
 - `DatabaseConfig` читает `db.platform`, `db.url`, `db.user`, `db.password` из
   `environment.properties`/`.yml`/`.xml`; `withPlatform` позволяет переключить платформу,
   подставив её URL по умолчанию при смене семейства.
 - В `pom.xml` добавлены `com.h2database:h2`, `com.mysql:mysql-connector-j`,
   `com.opencsv:opencsv`, `org.simpleframework:simple-xml`.
+- Основная проверенная СУБД — **H2 в файловом режиме**: `db.url=jdbc:h2:file:./data/db/autosport`,
+  файл базы `data/db/autosport.mv.db` сохраняется между запусками CLI. В `environment.*` по умолчанию
+  прописан именно этот URL. Для быстрых unit-тестов CRUD используется in-memory H2 (`jdbc:h2:mem:...`),
+  а отдельный тест `fileBasedH2PersistsRecordsBetweenProviderInstances` проверяет запись в файл и
+  чтение новым экземпляром провайдера. MySQL-профиль оставлен опционально и проверяется только на
+  уровне конфигурации/URL/драйвера — живой MySQL-сервер для тестов не требуется.
 - `JdbcDataProviderTest` проверяет CRUD, генерацию id, даты/перечисления/`null`/наследование,
-  отдельные таблицы для всех сущностей, ошибки аргументов и соединения, переключение платформы
-  через конфиг и фабрику. Тесты используют in-memory H2 и не требуют установленной СУБД;
-  MySQL-профиль проверяется на уровне конфигурации и URL/драйвера.
+  отдельные таблицы для всех сущностей, ошибки аргументов и соединения, файловую персистентность,
+  конфигурации `environment.*`, переключение платформы через конфиг и фабрику.
 
 ## Тестирование
 
@@ -336,7 +345,8 @@ mvn clean test
   файлов, экранирования, дат/перечислений, наследования и повреждённых данных;
 - `DataProviderFactoryTest` — создание CSV/XML провайдеров, инициализация всех 18 сущностей
   в обоих форматах, ошибки аргументов и неподдерживаемой сущности;
-- `JdbcDataProviderTest` — CRUD, таблицы, конфигурация платформы H2/MySQL, ошибки соединения;
+- `JdbcDataProviderTest` — CRUD, таблицы, файловая H2 и персистентность, конфигурация H2/MySQL,
+  ошибки соединения;
 - `FileUtilsTest` — позитивные и негативные сценарии обработки ошибок файлов;
 - `ProviderCliTest` — интеграционные тесты `AutosportClient` и CLI-команд провайдеров
   (`csv`/`xml`/`jdbc`/`h2`/`mysql`, `files`, некорректные команды).
@@ -351,4 +361,6 @@ mvn clean test
   `feature/business-logic`, `feature/mongodb-history` — ветки лабораторных работ, влитые в
   `develop` через `--no-ff`;
 - `feature/data-providers` — файловые (CSV/XML), JDBC-провайдеры, обработка ошибок и тесты,
+  влитая в `develop` через `--no-ff`;
+- `feature/h2-persistent-db` — переход H2 на файловый режим хранения и инструкция по запуску/проверке,
   влитая в `develop` через `--no-ff`.
